@@ -16,9 +16,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("returns dark theme by default", () => {
-  const theme = useThemeStore.getState().getCurrentTheme();
-  expect(theme.id).toBe("dark");
+it("follows the system colour scheme by default", () => {
+  const state = useThemeStore.getState();
+  expect(state.followSystem).toBe(true);
+  expect(state.currentThemeId).toBe("dark");
 });
 
 it("setTheme updates currentThemeId and disables followSystem", () => {
@@ -117,7 +118,7 @@ it("importTheme adds a validated theme with a new id", () => {
 it("getCurrentTheme falls back to dark theme when current theme not found", () => {
   const store = useThemeStore.getState();
   // Set an invalid theme ID
-  useThemeStore.setState({ currentThemeId: "non-existent-theme" });
+  useThemeStore.setState({ currentThemeId: "non-existent-theme", followSystem: false });
 
   const theme = store.getCurrentTheme();
   expect(theme.id).toBe("dark");

@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SplitView } from '../SplitView';
 import { useConnectionStore, LOCAL_TAB_ID } from '../../../stores/connectionStore';
 import { useLayoutStore } from '../../../stores/layoutStore';
+import { useSplitPanelStore } from '../../../stores/splitPanelStore';
 
 vi.mock('../SplitPanel', () => ({
-  SplitPanel: ({ position }: { position: string }) => <div data-panel={position} />,
+  SplitPanel: ({ position, isKeyboardActive }: { position: string; isKeyboardActive?: boolean }) => (
+    <div data-panel={position} data-keyboard-active={String(isKeyboardActive)} />
+  ),
 }));
 
 const frameCallbacks = new Map<number, FrameRequestCallback>();
@@ -218,5 +221,31 @@ describe('SplitView resizing', () => {
 
     expect(leftPanel.style.width).toBe('70%');
     expect(separator).toHaveAttribute('aria-valuenow', '70');
+  });
+});
+
+describe('SplitView keyboard panel', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  function setup(left: string | null, right: string | null, activeTabId: string, activePanel: 'left' | 'right') {
+    useLayoutStore.setState({ layout: 'split-vertical', leftPanelHostId: left, rightPanelHostId: right });
+    useConnectionStore.setState({ activeTabId });
+    useSplitPanelStore.setState({ activePanel });
+    const { container } = render(<SplitView />);
+    const active = (position: string) =>
+      container.querySelector(`[data-panel="${position}"]`)?.getAttribute('data-keyboard-active');
+    return { left: active('left'), right: active('right') };
+  }
+
+  it('gives keyboard navigation to the only panel that shows the active tab', () => {
+    expect(setup(LOCAL_TAB_ID, 'host-b', 'host-b', 'left')).toEqual({ left: 'false', right: 'true' });
+  });
+
+  it('falls back to the last clicked panel when both panels show the active tab', () => {
+    expect(setup(LOCAL_TAB_ID, LOCAL_TAB_ID, LOCAL_TAB_ID, 'right')).toEqual({ left: 'false', right: 'true' });
+    cleanup();
+    expect(setup(LOCAL_TAB_ID, LOCAL_TAB_ID, LOCAL_TAB_ID, 'left')).toEqual({ left: 'true', right: 'false' });
   });
 });

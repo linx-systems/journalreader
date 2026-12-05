@@ -16,8 +16,8 @@ export function GranularitySelector() {
 
   return (
     <div className="flex items-center gap-2">
-      <span className="text-sm text-theme-secondary">Granularity:</span>
-      <div className="flex gap-1">
+      <span className="text-sm text-theme-secondary">Granularity</span>
+      <div className="flex gap-1 whitespace-nowrap">
         {GRANULARITY_OPTIONS.map((opt) => (
           <button
             key={opt.value}

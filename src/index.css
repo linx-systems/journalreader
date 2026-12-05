@@ -8,29 +8,29 @@
   --color-background-secondary: #f9fafb;
   --color-foreground: #111827;
   --color-foreground-secondary: #6b7280;
-  --color-accent: #3b82f6;
-  --color-accent-hover: #2563eb;
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
   --color-selection: #dbeafe;
   --color-border: #e5e7eb;
 
-  /* Priority colors */
-  --color-priority-emergency: #dc2626;
-  --color-priority-alert: #ea580c;
-  --color-priority-critical: #d97706;
-  --color-priority-error: #ca8a04;
-  --color-priority-warning: #65a30d;
-  --color-priority-notice: #16a34a;
-  --color-priority-info: #0284c7;
+  /* Priority colors (defaults match the Light theme) */
+  --color-priority-emergency: #be123c;
+  --color-priority-alert: #c2410c;
+  --color-priority-critical: #b91c1c;
+  --color-priority-error: #dc2626;
+  --color-priority-warning: #b45309;
+  --color-priority-notice: #0f766e;
+  --color-priority-info: #475569;
   --color-priority-debug: #6b7280;
 
   /* Priority background colors */
-  --color-priority-bg-emergency: #fee2e2;
+  --color-priority-bg-emergency: #ffe4e6;
   --color-priority-bg-alert: #ffedd5;
-  --color-priority-bg-critical: #fef3c7;
-  --color-priority-bg-error: #fef9c3;
-  --color-priority-bg-warning: #ecfccb;
-  --color-priority-bg-notice: #dcfce7;
-  --color-priority-bg-info: #e0f2fe;
+  --color-priority-bg-critical: #fee2e2;
+  --color-priority-bg-error: #fee2e2;
+  --color-priority-bg-warning: #fef3c7;
+  --color-priority-bg-notice: #ccfbf1;
+  --color-priority-bg-info: #f1f5f9;
   --color-priority-bg-debug: #f3f4f6;
 
   /* Typography */
@@ -51,9 +51,63 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+@layer components {
+  /* Log table: header and rows share one grid so the columns line up. */
+  .log-viewport {
+    container-type: inline-size;
+    container-name: logs;
+  }
+
+  .log-grid {
+    display: grid;
+    grid-template-columns: 0.875rem 7.25rem 4.25rem minmax(0, 12rem) minmax(0, 1fr);
+    column-gap: 0.75rem;
+    align-items: baseline;
+  }
+
+  @container logs (max-width: 640px) {
+    .log-grid {
+      grid-template-columns: 0.875rem 4.25rem 4.25rem minmax(0, 1fr);
+    }
+    .log-col-unit,
+    .log-time-day {
+      display: none;
+    }
+  }
+}
+
 body {
   color: var(--color-foreground);
   background-color: var(--color-background);
+  font-size: var(--font-size);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-foreground-secondary);
+  opacity: 1;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Inline status messages (export result, load errors) */
+.status-banner {
+  border-bottom: 1px solid var(--color-border);
+}
+.status-banner-success {
+  color: var(--color-priority-notice);
+  background-color: var(--color-priority-bg-notice);
+}
+.status-banner-error {
+  color: var(--color-priority-error);
+  background-color: var(--color-priority-bg-error);
 }
 
 /* Native modal dialogs are promoted to the top layer; style their backdrop here. */

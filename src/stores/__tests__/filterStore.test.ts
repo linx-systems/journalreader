@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { useFilterStore } from "../filterStore";
+import { buildFilterFromPreset, FILTER_KEYS, useFilterStore } from "../filterStore";
 import { DEFAULT_FILTER } from "../../lib/types";
 
 const entry = {
@@ -185,4 +185,49 @@ it("setFollowPaused updates isFollowPaused state", () => {
 
   store.setFollowPaused(false);
   expect(useFilterStore.getState().isFollowPaused).toBe(false);
+});
+
+it("applyFilterPreset resets every key not in the preset to the base", () => {
+  const store = useFilterStore.getState();
+  store.setFilter({
+    units: ["old.service"],
+    excludedUnits: ["noise.service"],
+    priorities: [3],
+    since: "1 hour ago",
+    until: "now",
+    grepPattern: "stale",
+    caseSensitive: true,
+    bootId: "boot-old",
+    bootOffset: -1,
+    identifier: "kernel",
+    afterCursor: "cursor",
+  });
+
+  useFilterStore.getState().applyFilterPreset({ priorities: [0, 1] });
+
+  expect(useFilterStore.getState().filter).toEqual({ ...DEFAULT_FILTER, priorities: [0, 1] });
+  for (const key of FILTER_KEYS) {
+    expect(Object.prototype.hasOwnProperty.call(useFilterStore.getState().filter, key)).toBe(true);
+  }
+});
+
+it("buildFilterFromPreset lets explicit undefined in the preset override the base", () => {
+  const result = buildFilterFromPreset(
+    { since: undefined, bootOffset: 0 },
+    { ...DEFAULT_FILTER, since: "15 minutes ago" },
+  );
+  expect(result.since).toBeUndefined();
+  expect(result.bootOffset).toBe(0);
+});
+
+it("buildFilterFromPreset treats keys dropped by JSON persistence as defaults", () => {
+  const persisted = JSON.parse(JSON.stringify({ units: ["a.service"], until: undefined }));
+  useFilterStore.getState().setFilter({ until: "now", grepPattern: "leak" });
+
+  useFilterStore.getState().applyFilterPreset(persisted);
+
+  const { filter } = useFilterStore.getState();
+  expect(filter.units).toEqual(["a.service"]);
+  expect(filter.until).toBeUndefined();
+  expect(filter.grepPattern).toBeUndefined();
 });

@@ -1,60 +1,85 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { listUnits, listBoots, listRemoteUnits, listRemoteBoots } from '../lib/tauri';
-import { useConnectionStore } from '../stores/connectionStore';
+import { LOCAL_TAB_ID, useConnectionStore } from '../stores/connectionStore';
 import type { SystemUnit, BootInfo } from '../lib/types';
 
-export function useUnits() {
-  const [units, setUnits] = useState<SystemUnit[]>([]);
+export type JournalSource = 'local' | 'remote' | 'unavailable';
+
+/**
+ * Which journal the active tab reads from:
+ * - 'local' on the local tab
+ * - 'remote' on a remote tab whose host is the connected one
+ * - 'unavailable' on a remote tab that is not connected (local data must not
+ *   be shown there)
+ */
+export function useActiveJournalSource(): JournalSource {
+  const activeTabId = useConnectionStore((state) => state.activeTabId);
+  const connectedHostId = useConnectionStore((state) => state.connectedHostId);
+  const connectionStatus = useConnectionStore((state) => state.connectionStatus);
+
+  if (activeTabId === LOCAL_TAB_ID) return 'local';
+  if (connectedHostId === activeTabId && connectionStatus === 'connected') return 'remote';
+  return 'unavailable';
+}
+
+/**
+ * Fetch a list for the active journal source. Only the newest request may
+ * update state, so a slow response for a previous tab cannot overwrite the
+ * current one.
+ */
+function useSourceList<T>(
+  fetchLocal: () => Promise<T[]>,
+  fetchRemote: () => Promise<T[]>,
+) {
+  const [items, setItems] = useState<T[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
-  const { connectedHostId, connectionStatus } = useConnectionStore();
-  const isRemote = connectionStatus === 'connected' && connectedHostId !== null;
+  const source = useActiveJournalSource();
 
-  const fetchUnits = useCallback(async () => {
+  const fetchItems = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
+    if (source === 'unavailable') {
+      setItems([]);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
     try {
       setIsLoading(true);
-      const result = isRemote ? await listRemoteUnits() : await listUnits();
-      setUnits(result);
+      const result = source === 'remote' ? await fetchRemote() : await fetchLocal();
+      if (!isCurrent()) return;
+      setItems(result);
       setError(null);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) setIsLoading(false);
     }
-  }, [isRemote]);
+  }, [source, fetchLocal, fetchRemote]);
 
   useEffect(() => {
-    fetchUnits();
-  }, [fetchUnits]);
+    fetchItems();
+    return () => {
+      // Invalidate in-flight requests from this source
+      requestIdRef.current += 1;
+    };
+  }, [fetchItems]);
 
-  return { units, isLoading, error, refresh: fetchUnits };
+  return { items, isLoading, error, refresh: fetchItems };
+}
+
+export function useUnits() {
+  const { items, isLoading, error, refresh } = useSourceList<SystemUnit>(listUnits, listRemoteUnits);
+  return { units: items, isLoading, error, refresh };
 }
 
 export function useBoots() {
-  const [boots, setBoots] = useState<BootInfo[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const { connectedHostId, connectionStatus } = useConnectionStore();
-  const isRemote = connectionStatus === 'connected' && connectedHostId !== null;
-
-  const fetchBoots = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const result = isRemote ? await listRemoteBoots() : await listBoots();
-      setBoots(result);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isRemote]);
-
-  useEffect(() => {
-    fetchBoots();
-  }, [fetchBoots]);
-
-  return { boots, isLoading, error, refresh: fetchBoots };
+  const { items, isLoading, error, refresh } = useSourceList<BootInfo>(listBoots, listRemoteBoots);
+  return { boots: items, isLoading, error, refresh };
 }

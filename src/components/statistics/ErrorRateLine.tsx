@@ -6,7 +6,9 @@ import {
   Tooltip,
   ResponsiveContainer,
   ReferenceLine,
+  CartesianGrid,
 } from 'recharts';
+import { useChartColors } from '../../lib/chartTheme';
 import { format } from 'date-fns';
 import type { TimeseriesPoint } from '../../lib/types';
 
@@ -16,6 +18,7 @@ interface ErrorRateLineProps {
 }
 
 export function ErrorRateLine({ data, onPointClick }: ErrorRateLineProps) {
+  const colors = useChartColors();
   const chartData = data.map((point, index) => ({
     ...point,
     index,
@@ -39,43 +42,41 @@ export function ErrorRateLine({ data, onPointClick }: ErrorRateLineProps) {
       <div className="flex-1 min-h-0">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
+            <CartesianGrid vertical={false} stroke={colors.border} strokeOpacity={0.6} />
             <XAxis
               dataKey="time"
-              tick={{ fontSize: 10 }}
+              tick={colors.axisTick}
               interval="preserveStartEnd"
-              className="text-theme-secondary"
             />
             <YAxis
-              tick={{ fontSize: 10 }}
+              tick={colors.axisTick}
               domain={[0, 'auto']}
               tickFormatter={(value) => `${value}%`}
-              className="text-theme-secondary"
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '8px',
-              }}
-              formatter={(value) => [`${Number(value).toFixed(1)}%`, 'Error Rate']}
+              contentStyle={colors.tooltip.contentStyle}
+              labelStyle={colors.tooltip.labelStyle}
+              itemStyle={colors.tooltip.itemStyle}
+              cursor={{ fill: colors.border, opacity: 0.35 }}
+              formatter={(value) => [`${Number(value).toFixed(1)}%`, 'Error rate']}
             />
             <ReferenceLine
               y={avgErrorRate}
-              stroke="#6b7280"
+              stroke={colors.muted}
               strokeDasharray="3 3"
               label={{
                 value: 'avg',
                 position: 'right',
                 fontSize: 10,
-                fill: '#6b7280',
+                fill: colors.muted,
               }}
             />
             <Line
               type="monotone"
               dataKey="errorRate"
-              stroke="#ef4444"
+              stroke={colors.priority[3]}
               strokeWidth={2}
-              dot={{ r: 3, cursor: 'pointer' }}
+              dot={{ r: 2.5, cursor: 'pointer', fill: colors.priority[3], strokeWidth: 0 }}
               activeDot={{
                 r: 6,
                 onClick: (_e, payload) => {

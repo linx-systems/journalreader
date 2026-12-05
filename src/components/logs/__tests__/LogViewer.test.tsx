@@ -50,6 +50,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 vi.mock('../LogEntry', () => ({
+  LogColumnHeader: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   LogEntryRow: ({ entry, isExpanded, onToggleExpand }: {
     entry: JournalEntry;
     isExpanded: boolean;
@@ -67,10 +68,15 @@ vi.mock('../LogExport', () => ({
 }));
 
 let keyboardToggleExpand: ((index: number) => void) | undefined;
+let keyboardSelectionChange: ((index: number | null) => void) | undefined;
 
 vi.mock('../../../hooks/useKeyboardNavigation', () => ({
-  useKeyboardNavigation: (options: { onToggleExpand: (index: number) => void }) => {
+  useKeyboardNavigation: (options: {
+    onToggleExpand: (index: number) => void;
+    onSelectionChange: (index: number | null) => void;
+  }) => {
     keyboardToggleExpand = options.onToggleExpand;
+    keyboardSelectionChange = options.onSelectionChange;
   },
 }));
 
@@ -182,6 +188,26 @@ describe('LogViewer', () => {
       useFilterStore.getState().setEntries([row('one')]);
     });
     expect(screen.queryByText('details-one')).not.toBeInTheDocument();
+  });
+
+  it('keeps the selection on the same entry when follow mode prepends rows', () => {
+    useFilterStore.getState().setEntries([row('a'), row('b'), row('c')]);
+    renderViewer();
+    const list = screen.getByLabelText('Log entries');
+
+    act(() => keyboardSelectionChange?.(1));
+    expect(list).toHaveAttribute('aria-activedescendant', 'log-entry-1');
+
+    act(() => {
+      useFilterStore.getState().prependEntries([row('new-1'), row('new-2')]);
+    });
+    // 'b' moved from index 1 to index 3; the selection follows it
+    expect(list).toHaveAttribute('aria-activedescendant', 'log-entry-3');
+
+    act(() => {
+      useFilterStore.getState().setEntries([row('x')]);
+    });
+    expect(list).not.toHaveAttribute('aria-activedescendant');
   });
 
   it('routes retained-row Retry through the failed request callback rather than load more', () => {

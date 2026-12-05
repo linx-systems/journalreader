@@ -1,4 +1,4 @@
-import { useRef, useCallback, useState, useEffect, useLayoutEffect } from 'react';
+import { useRef, useCallback, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { usePanelJournalLogs, type PanelPosition } from '../../hooks/usePanelJournalLogs';
 import { useFilterStore } from '../../stores/filterStore';
@@ -8,7 +8,7 @@ import { useScrollSyncStore } from '../../stores/scrollSyncStore';
 import { useSplitPanelStore } from '../../stores/splitPanelStore';
 import { useKeyboardNavigation } from '../../hooks/useKeyboardNavigation';
 import { findEntryIndexByTimestamp, getVisibleTimestamp } from '../../lib/scrollSync';
-import { LogEntryRow } from './LogEntry';
+import { LogColumnHeader, LogEntryRow } from './LogEntry';
 import { LogExport, type LogExportResult } from './LogExport';
 import { Loader2, AlertCircle, FileSearch } from 'lucide-react';
 
@@ -24,6 +24,11 @@ interface PanelLogViewerProps {
   hostId: string;
   /** Which panel position this is (for state management) */
   panelPosition: PanelPosition;
+  /**
+   * Whether this panel owns keyboard navigation. In split view only the
+   * active panel should react to navigation keys.
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -31,7 +36,7 @@ interface PanelLogViewerProps {
  * Uses the panel-specific journal logs hook to maintain independent state
  * per panel, allowing proper display when swapping sides.
  */
-export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
+export function PanelLogViewer({ hostId, panelPosition, isActive = true }: PanelLogViewerProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const {
     entries,
@@ -58,7 +63,14 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
   ));
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [exportNotification, setExportNotification] = useState<LogExportResult | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  // Selection is tracked by cursor so it stays on the same entry when follow
+  // mode prepends rows; the index is derived from the current entries.
+  const [selectedCursor, setSelectedCursor] = useState<string | null>(null);
+  const selectedIndex = useMemo(() => {
+    if (selectedCursor === null) return null;
+    const index = entries.findIndex((entry) => entry.cursor === selectedCursor);
+    return index >= 0 ? index : null;
+  }, [entries, selectedCursor]);
   const sourceIdentity = hostId === LOCAL_TAB_ID
     ? 'local'
     : `${hostId}:${connectedHostId === hostId && connectionStatus === 'connected' && !isOfflineMode ? 'remote' : 'cached'}`;
@@ -134,9 +146,9 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
     count: entries.length,
     getScrollElement: () => parentRef.current,
     getItemKey,
-    estimateSize: () => 41,
+    estimateSize: () => 33,
     overscan: 10,
-    measureElement: (element) => element?.getBoundingClientRect().height ?? 41,
+    measureElement: (element) => element?.getBoundingClientRect().height ?? 33,
   });
 
   const toggleExpandedCursor = useCallback((cursor: string) => {
@@ -164,6 +176,10 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
     });
   }, []);
 
+  const handleSelectionChange = useCallback((index: number | null) => {
+    setSelectedCursor(index === null ? null : entriesRef.current[index]?.cursor ?? null);
+  }, []);
+
   const handleKeyboardToggleExpand = useCallback((index: number) => {
     const entry = entries[index];
     if (entry) {
@@ -174,11 +190,15 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
   useKeyboardNavigation({
     itemCount: entries.length,
     selectedIndex,
-    onSelectionChange: setSelectedIndex,
+    onSelectionChange: handleSelectionChange,
     onToggleExpand: handleKeyboardToggleExpand,
     virtualizer: rowVirtualizer,
-    enabled: !isLoading && entries.length > 0,
+    enabled: isActive && !isLoading && entries.length > 0,
   });
+
+  // Scroll sync source identity is the panel position, not the host id, so two
+  // panels showing the same host still sync with each other.
+  const syncSourceId = `panel:${panelPosition}`;
 
   const scrollDepsRef = useRef({ syncEnabled });
   scrollDepsRef.current = { syncEnabled };
@@ -215,13 +235,13 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
             0.3,
           );
           if (timestamp !== null) {
-            broadcastTimestamp(timestamp, hostId);
+            broadcastTimestamp(timestamp, syncSourceId);
           }
         }
         scrollSyncTimeoutRef.current = null;
       }, 150);
     });
-  }, [broadcastTimestamp, hostId, rowVirtualizer]);
+  }, [broadcastTimestamp, syncSourceId, rowVirtualizer]);
 
   const previousReplacementIdentityRef = useRef(replacementIdentity);
   useLayoutEffect(() => {
@@ -233,7 +253,7 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
     viewerState.current.lastExpandedCursor = null;
     viewerState.current.prevEntriesLength = entries.length;
     setExpandedRows(new Set());
-    setSelectedIndex(null);
+    setSelectedCursor(null);
     parentRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [cancelScheduledScrollWork, entries.length, replacementIdentity]);
 
@@ -250,7 +270,7 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
     if (!syncEnabled || anchorTimestamp === null) return;
 
     // Skip if this panel is the source of the sync
-    if (sourceTabId === hostId) return;
+    if (sourceTabId === syncSourceId) return;
 
     // Skip if entries not loaded yet
     if (entries.length === 0) return;
@@ -314,7 +334,7 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
       };
       syncResetFrameRef.current = requestAnimationFrame(finishSyncScroll);
     }
-  }, [syncEnabled, anchorTimestamp, sourceTabId, hostId, syncVersion, entries, filter.reverse, rowVirtualizer]);
+  }, [syncEnabled, anchorTimestamp, sourceTabId, syncSourceId, hostId, syncVersion, entries, filter.reverse, rowVirtualizer]);
 
 
   if (error && entries.length === 0) {
@@ -359,35 +379,30 @@ export function PanelLogViewer({ hostId, panelPosition }: PanelLogViewerProps) {
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 relative">
+    <div className="log-viewport flex-1 flex flex-col min-h-0 relative">
       {/* Header */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-theme-secondary border-b border-theme text-xs font-medium text-theme-secondary">
-        <div className="w-6"></div>
-        <div className="w-28">Time</div>
-        <div className="w-16 text-center">Level</div>
-        <div className="w-48">Unit</div>
-        <div className="flex-1">Message</div>
+      <LogColumnHeader>
         <LogExport
           entries={entries}
           filter={filter}
           onExportComplete={handleExportComplete}
         />
-      </div>
+      </LogColumnHeader>
 
       {/* Export notification */}
       {exportNotification && (
         <div
           className={`px-3 py-2 text-sm ${
             exportNotification.type === 'success'
-              ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-              : 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+              ? 'status-banner status-banner-success'
+              : 'status-banner status-banner-error'
           }`}
         >
           {exportNotification.message}
         </div>
       )}
       {error && (
-        <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300" role="alert">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm status-banner status-banner-error" role="alert">
           <span>{error}</span>
           <div className="flex shrink-0 gap-3">
             {canRetry && (

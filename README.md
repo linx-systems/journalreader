@@ -22,9 +22,21 @@ A modern, native Linux desktop application for reading and filtering system jour
 ## Requirements
 
 - Linux with systemd/journald
-- Node.js 18+
-- Rust toolchain (1.70+)
 - `journalctl` command available in PATH
+
+To build from source you also need:
+
+- [Bun](https://bun.sh), which the Tauri build hooks call
+- Node.js 20.19+ or 22.12+, required by Vite 7
+- Rust 1.90+, required by the locked Tauri 2 crates
+- The Tauri system libraries. On Debian and Ubuntu:
+
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+    libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+  ```
+
+  Other distributions are listed in the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ## Installation
 
@@ -36,10 +48,10 @@ git clone https://github.com/linx-systems/journalreader.git
 cd journalreader
 
 # Install dependencies
-npm install
+bun install
 
 # Build the application
-npm run tauri build
+bun run tauri build
 ```
 
 The built application will be available in `src-tauri/target/release/bundle/` as:
@@ -50,10 +62,10 @@ The built application will be available in `src-tauri/target/release/bundle/` as
 
 ```bash
 # Install dependencies
-npm install
+bun install
 
 # Run in development mode with hot reload
-npm run tauri dev
+bun run tauri dev
 ```
 
 ## Usage
@@ -87,7 +99,7 @@ The left sidebar provides filtering options:
 
 Access Settings from the toolbar to:
 - Switch between light/dark themes
-- Follow system theme preference
+- Follow the system theme, which is the default
 - Create and customize themes
 - Import/export theme configurations
 

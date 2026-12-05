@@ -6,7 +6,7 @@ import { Zap } from 'lucide-react';
 import clsx from 'clsx';
 
 export function QuickFilters() {
-  const { filter, setFilter, resetFilter } = useFilterStore();
+  const { filter, applyFilterPreset, resetFilter } = useFilterStore();
   const { setActiveBookmark } = useBookmarkStore();
 
   const isQuickFilterActive = (qf: QuickFilter): boolean => {
@@ -36,12 +36,9 @@ export function QuickFilters() {
       // If already active, reset to default
       resetFilter();
     } else {
-      // Apply quick filter on top of defaults
-      setFilter({
-        ...DEFAULT_FILTER,
-        since: '15 minutes ago',
-        ...qf.filters,
-      });
+      // Apply quick filter on top of defaults; every filter key is reset so
+      // nothing from the current filter (until, grep, units...) leaks through
+      applyFilterPreset(qf.filters, { ...DEFAULT_FILTER, since: '15 minutes ago' });
     }
   };
 

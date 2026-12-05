@@ -12,7 +12,6 @@ import {
 import { useBookmarkStore, type Bookmark } from '../../stores/bookmarkStore';
 import { useFilterStore } from '../../stores/filterStore';
 import { SaveFilterDialog } from './SaveFilterDialog';
-import { DEFAULT_FILTER } from '../../lib/types';
 import { ModalDialog } from '../ui/ModalDialog';
 
 interface BookmarkItemProps {
@@ -125,18 +124,15 @@ interface BookmarkListProps {
 export function BookmarkList({ onImport, onExport }: BookmarkListProps) {
   const { bookmarks, activeBookmarkId, deleteBookmark, updateBookmark, setActiveBookmark, markAsUsed } =
     useBookmarkStore();
-  const { setFilter } = useFilterStore();
+  const { applyFilterPreset } = useFilterStore();
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(true);
 
   const handleSelectBookmark = (bookmark: Bookmark) => {
-    // Apply the bookmark's filters
-    const filtersToApply = {
-      ...DEFAULT_FILTER,
-      ...bookmark.filters,
-    };
-    setFilter(filtersToApply);
+    // Apply the bookmark's filters; keys missing from the bookmark (e.g. dropped
+    // by JSON persistence) reset to defaults instead of keeping current values
+    applyFilterPreset(bookmark.filters);
     setActiveBookmark(bookmark.id);
     markAsUsed(bookmark.id);
   };

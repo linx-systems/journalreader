@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { KEYBOARD_SEQUENCE_TIMEOUT_MS } from '../lib/constants';
 import { isModalOpen } from '../components/ui/ModalDialog';
+import { isEditableTarget, isInteractiveTarget } from '../lib/keyboard';
 
 export interface KeyboardNavigationOptions {
   /** Total number of items in the list */
@@ -77,13 +78,11 @@ export function useKeyboardNavigation({
 
     if (!enabled || itemCount === 0) return;
 
-    // Don't intercept if user is in an input field
-    if (
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement ||
-      e.target instanceof HTMLSelectElement
-    ) {
-      return;
+    // Don't intercept keys aimed at interactive elements (inputs, buttons,
+    // links, menus, contenteditable). Escape may still clear the selection
+    // from a button or link, but never from an editable control.
+    if (isInteractiveTarget(e.target)) {
+      if (e.key !== 'Escape' || isEditableTarget(e.target)) return;
     }
 
     // Don't intercept if modifier keys are held (except Shift for G)

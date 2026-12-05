@@ -1,4 +1,5 @@
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { useChartColors } from '../../lib/chartTheme';
 import type { ServiceCount } from '../../lib/types';
 
 interface TopServicesProps {
@@ -13,6 +14,7 @@ interface ChartDataItem {
 }
 
 export function TopServices({ data, onBarClick }: TopServicesProps) {
+  const colors = useChartColors();
   // Take top 10 and shorten service names
   const chartData: ChartDataItem[] = data.slice(0, 10).map((s) => ({
     service: s.service,
@@ -37,29 +39,28 @@ export function TopServices({ data, onBarClick }: TopServicesProps) {
             layout="vertical"
             margin={{ top: 5, right: 20, bottom: 5, left: 0 }}
           >
-            <XAxis type="number" tick={{ fontSize: 10 }} className="text-theme-secondary" />
+            <XAxis type="number" tick={colors.axisTick} axisLine={false} tickLine={false} />
             <YAxis
               type="category"
               dataKey="shortName"
-              tick={{ fontSize: 10 }}
+              tick={colors.axisTick}
               width={120}
-              className="text-theme-secondary"
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '8px',
-              }}
+              contentStyle={colors.tooltip.contentStyle}
+              labelStyle={colors.tooltip.labelStyle}
+              itemStyle={colors.tooltip.itemStyle}
+              cursor={{ fill: colors.border, opacity: 0.35 }}
               formatter={(value) => [Number(value).toLocaleString(), 'Entries']}
               labelFormatter={(label) => `Service: ${label}`}
             />
             <Bar
               dataKey="count"
-              fill="#8b5cf6"
+              fill={colors.accent}
               onClick={(data) => handleBarClick(data as unknown as ChartDataItem)}
               cursor="pointer"
-              radius={[0, 4, 4, 0]}
+              radius={[0, 3, 3, 0]}
+              maxBarSize={18}
             />
           </BarChart>
         </ResponsiveContainer>

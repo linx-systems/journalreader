@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { computeGranularityMs, getGranularityLabel } from "../statistics";
+import { computeGranularityMs, getGranularityLabel, getServiceFilter, parseRelativeTime } from "../statistics";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -79,5 +79,51 @@ describe("getGranularityLabel", () => {
     expect(getGranularityLabel("6hour")).toBe("6 hours");
     expect(getGranularityLabel("1day")).toBe("1 day");
     expect(getGranularityLabel("1week")).toBe("1 week");
+  });
+});
+
+describe("parseRelativeTime keywords", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2024, 0, 10, 15, 30, 0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("parses now as the current time", () => {
+    expect(parseRelativeTime("now")).toBe(new Date(2024, 0, 10, 15, 30, 0).getTime());
+  });
+
+  it("parses today as local midnight", () => {
+    expect(parseRelativeTime("today")).toBe(new Date(2024, 0, 10, 0, 0, 0).getTime());
+  });
+
+  it("parses yesterday as the previous local midnight", () => {
+    expect(parseRelativeTime("Yesterday")).toBe(new Date(2024, 0, 9, 0, 0, 0).getTime());
+  });
+
+  it("uses the today keyword when computing auto granularity", () => {
+    // 15.5 hours since midnight -> under one day -> hourly buckets
+    expect(computeGranularityMs("auto", "today")).toBe(HOUR_MS);
+  });
+});
+
+describe("getServiceFilter", () => {
+  it("filters unit names by unit", () => {
+    expect(getServiceFilter("sshd.service")).toEqual({
+      units: ["sshd.service"],
+      excludedUnits: [],
+      identifier: undefined,
+    });
+  });
+
+  it("filters names without a dot by identifier", () => {
+    expect(getServiceFilter("kernel")).toEqual({
+      identifier: "kernel",
+      units: [],
+      excludedUnits: [],
+    });
   });
 });

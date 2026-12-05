@@ -1,4 +1,4 @@
-import { useRef, useCallback, useState, useEffect, useLayoutEffect } from 'react';
+import { useRef, useCallback, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useFilterStore } from '../../stores/filterStore';
 import { LOCAL_TAB_ID, useConnectionStore } from '../../stores/connectionStore';
@@ -6,7 +6,7 @@ import { useOfflineStore } from '../../stores/offlineStore';
 import { useScrollSyncStore } from '../../stores/scrollSyncStore';
 import { useKeyboardNavigation } from '../../hooks/useKeyboardNavigation';
 import { findEntryIndexByTimestamp, getVisibleTimestamp } from '../../lib/scrollSync';
-import { LogEntryRow } from './LogEntry';
+import { LogColumnHeader, LogEntryRow } from './LogEntry';
 import { LogExport, type LogExportResult } from './LogExport';
 import { Loader2, AlertCircle, FileSearch, ArrowDown } from 'lucide-react';
 
@@ -54,7 +54,14 @@ export function LogViewer({
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [userScrolled, setUserScrolled] = useState(false);
   const [exportNotification, setExportNotification] = useState<LogExportResult | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  // Selection is tracked by cursor so it stays on the same entry when follow
+  // mode prepends rows; the index is derived from the current entries.
+  const [selectedCursor, setSelectedCursor] = useState<string | null>(null);
+  const selectedIndex = useMemo(() => {
+    if (selectedCursor === null) return null;
+    const index = entries.findIndex((entry) => entry.cursor === selectedCursor);
+    return index >= 0 ? index : null;
+  }, [entries, selectedCursor]);
   const sourceIdentity = activeTabId === LOCAL_TAB_ID
     ? 'local'
     : `${activeTabId}:${connectedHostId === activeTabId && connectionStatus === 'connected' && !isOfflineMode ? 'remote' : 'cached'}`;
@@ -143,9 +150,9 @@ export function LogViewer({
     count: entries.length,
     getScrollElement: () => parentRef.current,
     getItemKey,
-    estimateSize: () => 41,
+    estimateSize: () => 33,
     overscan: 10,
-    measureElement: (element) => element?.getBoundingClientRect().height ?? 41,
+    measureElement: (element) => element?.getBoundingClientRect().height ?? 33,
   });
   const isFollowingRef = useRef(isFollowing);
   const followScrollStateRef = useRef({
@@ -190,6 +197,10 @@ export function LogViewer({
     });
   }, [cancelScheduledScrollWork, pause]);
 
+  const handleSelectionChange = useCallback((index: number | null) => {
+    setSelectedCursor(index === null ? null : entriesRef.current[index]?.cursor ?? null);
+  }, []);
+
   const handleKeyboardToggleExpand = useCallback((index: number) => {
     const entry = entries[index];
     if (entry) {
@@ -201,7 +212,7 @@ export function LogViewer({
   useKeyboardNavigation({
     itemCount: entries.length,
     selectedIndex,
-    onSelectionChange: setSelectedIndex,
+    onSelectionChange: handleSelectionChange,
     onToggleExpand: handleKeyboardToggleExpand,
     virtualizer: rowVirtualizer,
     enabled: !isLoading && entries.length > 0,
@@ -436,7 +447,7 @@ export function LogViewer({
     viewerState.current.prevEntriesLength = entries.length;
     viewerState.current.isScrolling = false;
     setExpandedRows(new Set());
-    setSelectedIndex(null);
+    setSelectedCursor(null);
     setUserScrolled(false);
     parentRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [cancelScheduledScrollWork, entries.length, replacementIdentity]);
@@ -592,35 +603,30 @@ export function LogViewer({
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 relative">
+    <div className="log-viewport flex-1 flex flex-col min-h-0 relative">
       {/* Header */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-theme-secondary border-b border-theme text-xs font-medium text-theme-secondary">
-        <div className="w-6"></div>
-        <div className="w-28">Time</div>
-        <div className="w-16 text-center">Level</div>
-        <div className="w-48">Unit</div>
-        <div className="flex-1">Message</div>
+      <LogColumnHeader>
         <LogExport
           entries={entries}
           filter={filter}
           onExportComplete={handleExportComplete}
         />
-      </div>
+      </LogColumnHeader>
 
       {/* Export notification */}
       {exportNotification && (
         <div
           className={`px-3 py-2 text-sm ${
             exportNotification.type === 'success'
-              ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-              : 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+              ? 'status-banner status-banner-success'
+              : 'status-banner status-banner-error'
           }`}
         >
           {exportNotification.message}
         </div>
       )}
       {error && (
-        <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300" role="alert">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm status-banner status-banner-error" role="alert">
           <span>{error}</span>
           <div className="flex shrink-0 gap-3">
             {canRetry && (

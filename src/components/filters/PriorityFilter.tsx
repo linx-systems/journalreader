@@ -189,7 +189,7 @@ export function PriorityFilter() {
         </div>
 
         {/* Priority labels below */}
-        <div className="flex justify-between mt-1 text-[10px] text-theme-secondary">
+        <div className="flex justify-between mt-4 text-[11px] text-theme-secondary">
           <span>emerg</span>
           <span>debug</span>
         </div>

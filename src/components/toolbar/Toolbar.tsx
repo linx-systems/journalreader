@@ -21,6 +21,7 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { TabBar } from '../hosts/TabBar';
 import { LayoutSelector } from './LayoutSelector';
 import { isModalOpen } from '../ui/ModalDialog';
+import { isInteractiveTarget } from '../../lib/keyboard';
 import { useEffect, useCallback } from 'react';
 import clsx from 'clsx';
 
@@ -63,11 +64,12 @@ export function Toolbar({ onRefresh, onToggleFollow, followAvailable }: ToolbarP
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       // Don't trigger if user is typing in an input field
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      ) {
+      if (isInteractiveTarget(e.target)) {
+        return;
+      }
+
+      // Ctrl+F / Cmd+F focus search (useGlobalShortcuts); only plain F toggles follow
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
 

@@ -78,52 +78,16 @@ export const PRIORITY_DISPLAY_LABELS: Record<string, string> = {
   debug: 'Debug (7)',
 };
 
-/** Hex color values for each priority level (for charts and canvas rendering) */
-export const PRIORITY_HEX_COLORS: Record<number, string> = {
-  0: '#dc2626', // emerg - red
-  1: '#ea580c', // alert - orange
-  2: '#d97706', // crit - amber
-  3: '#ca8a04', // err - yellow
-  4: '#84cc16', // warning - lime
-  5: '#22c55e', // notice - green
-  6: '#3b82f6', // info - blue
-  7: '#6b7280', // debug - gray
-};
-
-/** Tailwind CSS text color classes for priority levels */
-export const PRIORITY_COLORS: Record<number, string> = {
-  0: 'text-red-600 dark:text-red-400',
-  1: 'text-orange-600 dark:text-orange-400',
-  2: 'text-amber-600 dark:text-amber-400',
-  3: 'text-yellow-600 dark:text-yellow-400',
-  4: 'text-lime-600 dark:text-lime-400',
-  5: 'text-green-600 dark:text-green-400',
-  6: 'text-sky-600 dark:text-sky-400',
-  7: 'text-gray-500 dark:text-gray-400',
-};
-
-/** Tailwind CSS background color classes for priority level indicators */
-export const PRIORITY_BG_COLORS: Record<number, string> = {
-  0: 'bg-red-100 dark:bg-red-900/30',
-  1: 'bg-orange-100 dark:bg-orange-900/30',
-  2: 'bg-amber-100 dark:bg-amber-900/30',
-  3: 'bg-yellow-100 dark:bg-yellow-900/30',
-  4: 'bg-lime-100 dark:bg-lime-900/30',
-  5: 'bg-green-100 dark:bg-green-900/30',
-  6: 'bg-sky-100 dark:bg-sky-900/30',
-  7: 'bg-gray-100 dark:bg-gray-800/30',
-};
-
 /** Tailwind CSS solid background color classes for slider/track UI elements */
 export const PRIORITY_SLIDER_COLORS: Record<number, string> = {
-  0: 'bg-red-600',
-  1: 'bg-orange-500',
-  2: 'bg-amber-500',
-  3: 'bg-yellow-500',
-  4: 'bg-lime-500',
-  5: 'bg-green-500',
-  6: 'bg-sky-500',
-  7: 'bg-gray-400',
+  0: 'bg-priority-emerg',
+  1: 'bg-priority-alert',
+  2: 'bg-priority-crit',
+  3: 'bg-priority-err',
+  4: 'bg-priority-warning',
+  5: 'bg-priority-notice',
+  6: 'bg-priority-info',
+  7: 'bg-priority-debug',
 };
 
 export const DEFAULT_FILTER: JournalFilter = {
@@ -179,7 +143,8 @@ export const QUICK_FILTERS: QuickFilter[] = [
   {
     id: 'this-boot',
     label: 'This Boot',
-    filters: { bootOffset: 0 },
+    // Explicitly clear the default time window so the whole boot is shown
+    filters: { since: undefined, bootOffset: 0 },
   },
 ];
 

@@ -3,6 +3,7 @@ import { SplitPanel } from './SplitPanel';
 import { ResizableDivider } from './ResizableDivider';
 import { useLayoutStore, type ViewLayout } from '../../stores/layoutStore';
 import { useConnectionStore, LOCAL_TAB_ID } from '../../stores/connectionStore';
+import { useSplitPanelStore } from '../../stores/splitPanelStore';
 import clsx from 'clsx';
 
 interface SplitViewProps {
@@ -42,6 +43,15 @@ export function SplitView({
   const layout = layoutProp ?? storeLayout;
   const leftHostId = leftHostIdProp ?? leftPanelHostId ?? activeTabId;
   const rightHostId = rightHostIdProp ?? rightPanelHostId ?? LOCAL_TAB_ID;
+
+  // Only one panel handles keyboard navigation. Prefer the panel showing the
+  // active tab; when both or neither do, fall back to the last clicked panel.
+  const lastActivePanel = useSplitPanelStore((state) => state.activePanel);
+  const leftShowsActiveTab = leftHostId === activeTabId;
+  const rightShowsActiveTab = rightHostId === activeTabId;
+  const keyboardPanel = leftShowsActiveTab !== rightShowsActiveTab
+    ? (leftShowsActiveTab ? 'left' : 'right')
+    : lastActivePanel;
 
   const isVerticalSplit = layout === 'split-vertical';
   const isHorizontalSplit = layout === 'split-horizontal';
@@ -128,6 +138,7 @@ export function SplitView({
         <SplitPanel
           hostId={leftHostId}
           position={isVerticalSplit ? 'left' : 'top'}
+          isKeyboardActive={keyboardPanel === 'left'}
           canCollapse
           onCollapse={handleCollapse}
           onSwap={swapPanels}
@@ -155,6 +166,7 @@ export function SplitView({
         <SplitPanel
           hostId={rightHostId}
           position={isVerticalSplit ? 'right' : 'bottom'}
+          isKeyboardActive={keyboardPanel === 'right'}
           canCollapse
           onCollapse={handleCollapse}
           onSwap={swapPanels}

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Monitor, Server, X, ArrowLeftRight } from 'lucide-react';
 import { PanelLogViewer } from '../logs/PanelLogViewer';
 import { useConnectionStore, LOCAL_TAB_ID } from '../../stores/connectionStore';
+import { useSplitPanelStore } from '../../stores/splitPanelStore';
 import clsx from 'clsx';
 import type { PanelPosition } from '../../hooks/usePanelJournalLogs';
 
@@ -18,6 +19,8 @@ interface SplitPanelProps {
   onSwap?: () => void;
   /** Whether to show the panel header */
   showHeader?: boolean;
+  /** Whether this panel owns keyboard navigation */
+  isKeyboardActive?: boolean;
 }
 
 export function SplitPanel({
@@ -27,7 +30,9 @@ export function SplitPanel({
   onCollapse,
   onSwap,
   showHeader = true,
+  isKeyboardActive = true,
 }: SplitPanelProps) {
+  const setActivePanel = useSplitPanelStore((state) => state.setActivePanel);
   const { hosts, connectedHostId, activeTabId, setActiveTab } = useConnectionStore();
 
   const isLocal = hostId === LOCAL_TAB_ID;
@@ -53,6 +58,7 @@ export function SplitPanel({
       : '';
 
   const handlePanelClick = () => {
+    setActivePanel(panelPosition);
     if (!isActive) {
       setActiveTab(hostId);
     }
@@ -145,6 +151,7 @@ export function SplitPanel({
         <PanelLogViewer
           hostId={hostId}
           panelPosition={panelPosition}
+          isActive={isKeyboardActive}
         />
       </div>
     </div>

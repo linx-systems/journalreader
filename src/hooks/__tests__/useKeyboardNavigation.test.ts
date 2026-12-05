@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
-import { render, renderHook } from '@testing-library/react';
+import { cleanup, render, renderHook } from '@testing-library/react';
 import { useKeyboardNavigation } from '../useKeyboardNavigation';
 import { KEYBOARD_SEQUENCE_TIMEOUT_MS } from '../../lib/constants';
 import type { Virtualizer } from '@tanstack/react-virtual';
@@ -1288,3 +1288,82 @@ describe('useKeyboardNavigation', () => {
     expect(mockOnSelectionChange).not.toHaveBeenCalled();
   });
 });
+
+describe('useKeyboardNavigation interactive targets and enabled flag', () => {
+  beforeEach(() => {
+    // Earlier tests leave hooks and an open modal mounted
+    cleanup();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  function setup(enabled = true) {
+    const onSelectionChange = vi.fn<(index: number | null) => void>();
+    const onToggleExpand = vi.fn<(index: number) => void>();
+    const hook = renderHook(() =>
+      useKeyboardNavigation({
+        itemCount: 10,
+        selectedIndex: 2,
+        onSelectionChange,
+        onToggleExpand,
+        enabled,
+      })
+    );
+    return { onSelectionChange, onToggleExpand, hook };
+  }
+
+  it.each([
+    ['button', () => document.createElement('button')],
+    ['link', () => { const a = document.createElement('a'); a.href = '#'; return a; }],
+    ['contenteditable', () => { const d = document.createElement('div'); d.setAttribute('contenteditable', 'true'); return d; }],
+    ['menu item', () => { const m = document.createElement('div'); m.setAttribute('role', 'menu'); const i = document.createElement('div'); m.appendChild(i); return i; }],
+  ])('ignores plain keys, Enter and Space on a %s', (_name, create) => {
+    const { onSelectionChange, onToggleExpand } = setup();
+    const target = create();
+    document.body.appendChild(target.closest('[role="menu"]') ?? target);
+
+    for (const key of ['j', 'k', 'ArrowDown', 'G', 'Enter', ' ']) {
+      fireKeyDownOnElement(key, target, key === 'G' ? { shiftKey: true } : {});
+    }
+
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onToggleExpand).not.toHaveBeenCalled();
+    (target.closest('[role="menu"]') ?? target).remove();
+  });
+
+  it('still clears the selection with Escape from a focused button', () => {
+    const { onSelectionChange } = setup();
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+
+    fireKeyDownOnElement('Escape', button);
+
+    expect(onSelectionChange).toHaveBeenCalledWith(null);
+    button.remove();
+  });
+
+  it('does not clear the selection with Escape from an input', () => {
+    const { onSelectionChange } = setup();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+
+    fireKeyDownOnElement('Escape', input);
+
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    input.remove();
+  });
+
+  it('only the enabled instance handles keys (split view panels)', () => {
+    const active = setup(true);
+    const inactive = setup(false);
+
+    fireKeyDown('j');
+
+    expect(active.onSelectionChange).toHaveBeenCalledWith(3);
+    expect(inactive.onSelectionChange).not.toHaveBeenCalled();
+  });
+});
+
