@@ -635,21 +635,20 @@ impl OfflineDatabase {
 
         let mut fts_join = "";
         if let Some(pattern) = filter.grep_pattern.as_deref().filter(|pattern| !pattern.is_empty()) {
-            if is_simple_pattern(pattern) {
+            if filter.case_sensitive {
+                // LIKE and the FTS5 unicode61 tokenizer are both case-insensitive,
+                // so a case-sensitive search needs an exact substring match.
+                conditions.push("instr(journal_entries.message, ?) > 0".to_string());
+                params.push(Box::new(pattern.to_string()));
+            } else if is_simple_pattern(pattern) {
                 fts_join =
                     " INNER JOIN journal_entries_fts ON journal_entries.id = journal_entries_fts.rowid";
                 conditions.push("journal_entries_fts.message MATCH ?".to_string());
                 params.push(Box::new(format!("\"{}\"", pattern.replace('"', "\"\""))));
             } else {
-                let collation = if filter.case_sensitive {
-                    ""
-                } else {
-                    " COLLATE NOCASE"
-                };
-                conditions.push(format!(
-                    "journal_entries.message LIKE ? ESCAPE '\\'{}",
-                    collation
-                ));
+                conditions.push(
+                    "journal_entries.message LIKE ? ESCAPE '\\' COLLATE NOCASE".to_string(),
+                );
                 params.push(Box::new(format!("%{}%", escape_like_pattern(pattern))));
             }
         }
@@ -731,36 +730,99 @@ fn escape_like_pattern(pattern: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Parse a timestamp string to microseconds.
-/// Supports ISO 8601 format (YYYY-MM-DDTHH:MM:SS) and Unix timestamps.
+/// Parse a timestamp string (as accepted by `journalctl --since/--until`) to
+/// microseconds since the Unix epoch.
+///
+/// Supports raw microsecond integers, `@<unix seconds>`, RFC 3339 / ISO 8601
+/// with offset or `Z` (what the frontend's `toISOString()` sends), naive local
+/// date/times (`YYYY-MM-DD[ T]HH:MM[:SS[.f]]`, `YYYY-MM-DD`), the keywords
+/// `now`/`today`/`yesterday`/`tomorrow`, and relative `"<N> <unit> ago"`.
 fn parse_timestamp(s: &str) -> Result<i64, JournalError> {
-    // Try parsing as Unix timestamp first
+    parse_timestamp_at(s, chrono::Local::now())
+}
+
+fn parse_timestamp_at(
+    s: &str,
+    now: chrono::DateTime<chrono::Local>,
+) -> Result<i64, JournalError> {
+    use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone};
+
+    let s = s.trim();
+    let invalid = || JournalError::ConfigError(format!("Failed to parse timestamp '{}'", s));
+
+    // Raw microseconds (internal format)
     if let Ok(ts) = s.parse::<i64>() {
         return Ok(ts);
     }
 
-    // Try parsing as ISO 8601 datetime
-    // Format: YYYY-MM-DDTHH:MM:SS or YYYY-MM-DD HH:MM:SS
-    use chrono::{NaiveDateTime, TimeZone, Utc};
-
-    let datetime = if s.contains('T') {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f"))
-    } else {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f"))
-    };
-
-    match datetime {
-        Ok(dt) => {
-            let utc = Utc.from_utc_datetime(&dt);
-            Ok(utc.timestamp_micros())
-        }
-        Err(e) => Err(JournalError::ConfigError(format!(
-            "Failed to parse timestamp '{}': {}",
-            s, e
-        ))),
+    // "@<unix seconds>" as accepted by journalctl
+    if let Some(seconds) = s.strip_prefix('@') {
+        let seconds = seconds.parse::<f64>().map_err(|_| invalid())?;
+        return Ok((seconds * 1_000_000.0) as i64);
     }
+
+    // Local wall-clock interpretation, matching journalctl.
+    let local_micros = |dt: NaiveDateTime| -> i64 {
+        Local
+            .from_local_datetime(&dt)
+            .earliest()
+            .map(|t| t.timestamp_micros())
+            .unwrap_or_else(|| dt.and_utc().timestamp_micros())
+    };
+    let midnight = |date: NaiveDate| date.and_hms_opt(0, 0, 0).map(local_micros).ok_or_else(invalid);
+
+    match s.to_ascii_lowercase().as_str() {
+        "now" => return Ok(now.timestamp_micros()),
+        "today" => return midnight(now.date_naive()),
+        "yesterday" => return midnight(now.date_naive() - Duration::days(1)),
+        "tomorrow" => return midnight(now.date_naive() + Duration::days(1)),
+        _ => {}
+    }
+
+    if let Some(rest) = s.strip_suffix(" ago").or_else(|| s.strip_suffix(" AGO")) {
+        let rest = rest.trim();
+        let split = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .ok_or_else(invalid)?;
+        let amount: i64 = rest[..split].parse().map_err(|_| invalid())?;
+        let unit = rest[split..].trim();
+        let micros_per_unit: i64 = match unit {
+            "us" | "usec" | "usecs" => 1,
+            "ms" | "msec" | "msecs" => 1_000,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1_000_000,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000_000,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000_000,
+            "d" | "day" | "days" => 86_400_000_000,
+            "w" | "week" | "weeks" => 7 * 86_400_000_000,
+            // systemd: 1 month = 30.44 days, 1 year = 365.25 days
+            "M" | "month" | "months" => 2_629_800_000_000,
+            "y" | "year" | "years" => 31_557_600_000_000,
+            _ => return Err(invalid()),
+        };
+        let offset = amount.checked_mul(micros_per_unit).ok_or_else(invalid)?;
+        return now.timestamp_micros().checked_sub(offset).ok_or_else(invalid);
+    }
+
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Ok(dt.timestamp_micros());
+    }
+
+    for format in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+    ] {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, format) {
+            return Ok(local_micros(dt));
+        }
+    }
+
+    if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return midnight(date);
+    }
+
+    Err(invalid())
 }
 
 #[cfg(test)]
@@ -917,8 +979,10 @@ mod tests {
 
         db.insert_entries("host1", &[entry1, entry2]).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.priorities = vec![3];
+        let filter = JournalFilter {
+            priorities: vec![3],
+            ..Default::default()
+        };
 
         let results = db.query_page("host1", &filter).unwrap().entries;
         assert_eq!(results.len(), 1);
@@ -936,8 +1000,10 @@ mod tests {
 
         db.insert_entries("host1", &[entry1, entry2]).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.units = vec!["serviceA.service".to_string()];
+        let filter = JournalFilter {
+            units: vec!["serviceA.service".to_string()],
+            ..Default::default()
+        };
 
         let results = db.query_page("host1", &filter).unwrap().entries;
         assert_eq!(results.len(), 1);
@@ -958,8 +1024,10 @@ mod tests {
 
         db.insert_entries("host1", &[entry1, entry2]).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.excluded_units = vec!["serviceA.service".to_string()];
+        let filter = JournalFilter {
+            excluded_units: vec!["serviceA.service".to_string()],
+            ..Default::default()
+        };
 
         let results = db.query_page("host1", &filter).unwrap().entries;
         assert_eq!(results.len(), 1);
@@ -980,8 +1048,10 @@ mod tests {
 
         db.insert_entries("host1", &[entry1, entry2]).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.boot_id = Some("boot-1".to_string());
+        let filter = JournalFilter {
+            boot_id: Some("boot-1".to_string()),
+            ..Default::default()
+        };
 
         let results = db.query_page("host1", &filter).unwrap().entries;
         assert_eq!(results.len(), 1);
@@ -999,11 +1069,50 @@ mod tests {
         ];
         db.insert_entries("host1", &entries).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.grep_pattern = Some("error".to_string());
+        let filter = JournalFilter {
+            grep_pattern: Some("error".to_string()),
+            ..Default::default()
+        };
 
         let results = db.query_page("host1", &filter).unwrap().entries;
         assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn test_query_page_case_sensitive_grep() {
+        let (db, _temp_dir) = create_test_db();
+        let entries = vec![
+            sample_entry("cur1", "Error in systemd service", 1000000),
+            sample_entry("cur2", "another error occurred", 1001000),
+            sample_entry("cur3", "ERROR: disk.full", 1002000),
+        ];
+        db.insert_entries("host1", &entries).unwrap();
+
+        let filter = JournalFilter {
+            grep_pattern: Some("Error".to_string()),
+            case_sensitive: true,
+            ..Default::default()
+        };
+        let results = db.query_page("host1", &filter).unwrap().entries;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].cursor, "cur1");
+
+        // Non-simple pattern path (previously LIKE, always case-insensitive)
+        let filter = JournalFilter {
+            grep_pattern: Some("ERROR: disk.".to_string()),
+            case_sensitive: true,
+            ..Default::default()
+        };
+        let results = db.query_page("host1", &filter).unwrap().entries;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].cursor, "cur3");
+
+        let filter = JournalFilter {
+            grep_pattern: Some("error".to_string()),
+            case_sensitive: false,
+            ..Default::default()
+        };
+        assert_eq!(db.query_page("host1", &filter).unwrap().entries.len(), 3);
     }
 
     #[test]
@@ -1015,9 +1124,11 @@ mod tests {
             .collect();
         db.insert_entries("host1", &entries).unwrap();
 
-        let mut filter = JournalFilter::default();
-        filter.limit = 5;
-        filter.reverse = false;
+        let filter = JournalFilter {
+            limit: 5,
+            reverse: false,
+            ..Default::default()
+        };
 
         let result = db.query_page("host1", &filter).unwrap();
         assert!(result.has_more);
@@ -1282,6 +1393,43 @@ mod tests {
         assert_eq!(escape_like_pattern("test%"), "test\\%");
         assert_eq!(escape_like_pattern("test_name"), "test\\_name");
         assert_eq!(escape_like_pattern("test\\path"), "test\\\\path");
+    }
+
+    #[test]
+    fn test_parse_timestamp_handles_frontend_formats() {
+        use chrono::{Local, TimeZone};
+        let now = Local.with_ymd_and_hms(2024, 6, 15, 12, 0, 0).unwrap();
+        let now_us = now.timestamp_micros();
+
+        // Default filter value; this used to fail to parse, silently dropping the filter.
+        assert_eq!(
+            parse_timestamp_at("15 minutes ago", now).unwrap(),
+            now_us - 15 * 60 * 1_000_000
+        );
+        assert_eq!(parse_timestamp_at("1 hour ago", now).unwrap(), now_us - 3_600_000_000);
+        assert_eq!(parse_timestamp_at("2 days ago", now).unwrap(), now_us - 2 * 86_400_000_000);
+        assert_eq!(parse_timestamp_at("now", now).unwrap(), now_us);
+        assert_eq!(
+            parse_timestamp_at("today", now).unwrap(),
+            Local.with_ymd_and_hms(2024, 6, 15, 0, 0, 0).unwrap().timestamp_micros()
+        );
+        assert_eq!(
+            parse_timestamp_at("yesterday", now).unwrap(),
+            Local.with_ymd_and_hms(2024, 6, 14, 0, 0, 0).unwrap().timestamp_micros()
+        );
+        // toISOString() output
+        assert_eq!(
+            parse_timestamp_at("2024-01-15T10:30:00.123Z", now).unwrap(),
+            1_705_314_600_123_000
+        );
+        assert_eq!(parse_timestamp_at("@1705314600", now).unwrap(), 1_705_314_600_000_000);
+        // <input type="datetime-local"> output has no seconds
+        assert_eq!(
+            parse_timestamp_at("2024-01-15T10:30", now).unwrap(),
+            Local.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap().timestamp_micros()
+        );
+        assert!(parse_timestamp_at("garbage", now).is_err());
+        assert!(parse_timestamp_at("5 fortnights ago", now).is_err());
     }
 
     #[test]

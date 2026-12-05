@@ -1,5 +1,5 @@
 use crate::error::JournalError;
-use crate::journal::types::JournalEntry;
+use crate::journal::types::{BootInfo, JournalEntry};
 use serde_json::Value;
 
 /// Parse a JSON line from journalctl output into a JournalEntry.
@@ -29,13 +29,27 @@ pub fn parse_entry(json_line: &str) -> Result<JournalEntry, JournalError> {
 /// Extract a string value from a JSON object.
 /// Handles both regular strings and byte arrays (which journalctl sometimes returns).
 pub fn get_string(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(|v| {
-        if let Some(s) = v.as_str() {
-            Some(s.to_string())
-        } else if let Some(arr) = v.as_array() {
-            // Sometimes journalctl returns arrays of bytes
-            let bytes: Vec<u8> = arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect();
-            String::from_utf8(bytes).ok()
+    value.get(key).and_then(value_to_string)
+}
+
+/// Convert a journal JSON field value to a string.
+///
+/// journalctl emits a field as a byte array when it contains non-printable or
+/// non-UTF-8 data, and as an array of values when the field occurs more than
+/// once in the same entry. Byte arrays are decoded lossily (so invalid UTF-8
+/// doesn't wipe the whole message) and for repeated fields the first value is used.
+fn value_to_string(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        return Some(s.to_string());
+    }
+    let arr = v.as_array()?;
+    if !arr.is_empty() && arr.iter().all(|x| x.as_u64().is_some_and(|n| n <= 255)) {
+        let bytes: Vec<u8> = arr.iter().filter_map(|x| x.as_u64().map(|n| n as u8)).collect();
+        return Some(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    arr.iter().find_map(|item| {
+        if item.is_string() || item.is_array() {
+            value_to_string(item)
         } else {
             None
         }
@@ -107,6 +121,41 @@ pub fn get_u32(value: &Value, key: &str) -> Option<u32> {
             v.as_u64().map(|n| n as u32)
         }
     })
+}
+
+/// Parse `journalctl --list-boots` output.
+///
+/// Newer systemd versions print a header row ("IDX BOOT ID FIRST ENTRY ...");
+/// that and any other line whose first column is not a numeric offset followed
+/// by a 32-hex-digit boot ID is skipped.
+pub fn parse_list_boots(output: &str) -> Vec<BootInfo> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let offset = parts.next()?.parse::<i32>().ok()?;
+            let boot_id = parts.next()?;
+            if boot_id.len() != 32 || !boot_id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            Some(BootInfo {
+                boot_id: boot_id.to_string(),
+                boot_offset: offset,
+                first_entry: None,
+                last_entry: None,
+            })
+        })
+        .collect()
+}
+
+/// Reject non-positive statistics bucket sizes (they would divide by zero).
+pub fn validate_granularity(granularity_ms: i64) -> Result<i64, JournalError> {
+    if granularity_ms <= 0 {
+        return Err(JournalError::ExecutionError(format!(
+            "Invalid statistics granularity: {granularity_ms} ms (must be > 0)"
+        )));
+    }
+    Ok(granularity_ms)
 }
 
 #[cfg(test)]
@@ -283,5 +332,40 @@ mod tests {
             4,
         ));
         assert!(matches_post_filters(&excluded, &[], Some("keep.service"), 4));
+    }
+
+    #[test]
+    fn test_get_string_from_invalid_utf8_byte_array_is_lossy() {
+        // "bad \xff byte" - journalctl uses a byte array exactly because of the 0xff.
+        let value = json!({"MESSAGE": [98, 97, 100, 32, 255, 32, 98, 121, 116, 101]});
+        assert_eq!(get_string(&value, "MESSAGE"), Some("bad \u{fffd} byte".to_string()));
+    }
+
+    #[test]
+    fn test_get_string_from_repeated_field_takes_first_value() {
+        let value = json!({"MESSAGE": ["first", "second"]});
+        assert_eq!(get_string(&value, "MESSAGE"), Some("first".to_string()));
+        let value = json!({"MESSAGE": [[104, 105], "second"]});
+        assert_eq!(get_string(&value, "MESSAGE"), Some("hi".to_string()));
+    }
+
+    #[test]
+    fn test_parse_list_boots_skips_header() {
+        let output = "IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY\n\
+ -1 0123456789abcdef0123456789abcdef Thu 2024-01-01 10:00:00 UTC Thu 2024-01-01 18:00:00 UTC\n\
+  0 fedcba9876543210fedcba9876543210 Fri 2024-01-02 09:00:00 UTC Fri 2024-01-02 12:00:00 UTC\n\n";
+        let boots = parse_list_boots(output);
+        assert_eq!(boots.len(), 2);
+        assert_eq!(boots[0].boot_offset, -1);
+        assert_eq!(boots[0].boot_id, "0123456789abcdef0123456789abcdef");
+        assert_eq!(boots[1].boot_offset, 0);
+        assert!(boots.iter().all(|b| b.boot_id != "BOOT"));
+    }
+
+    #[test]
+    fn test_validate_granularity_rejects_non_positive() {
+        assert!(validate_granularity(0).is_err());
+        assert!(validate_granularity(-1000).is_err());
+        assert_eq!(validate_granularity(60_000).unwrap(), 60_000);
     }
 }

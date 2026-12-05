@@ -1,6 +1,9 @@
 use crate::error::JournalError;
 use crate::journal::pagination::{scan_page, RawPage};
-use crate::journal::parser::{get_priority, get_timestamp, matches_post_filters, parse_entry};
+use crate::journal::parser::{
+    get_priority, get_timestamp, matches_post_filters, parse_entry, parse_list_boots,
+    validate_granularity,
+};
 use crate::journal::types::{
     BootInfo, JournalFilter, JournalQueryResult, JournalStatistics, PriorityCount, ServiceCount,
     StatisticsRequest, SystemUnit, TimeseriesPoint,
@@ -270,30 +273,7 @@ impl JournalReader {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut boots = Vec::new();
-
-        for line in stdout.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-
-            // Format: offset boot_id timestamp—timestamp
-            // Example: -1 abc123def456... Thu 2024-01-01 10:00:00 UTC—Thu 2024-01-01 18:00:00 UTC
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let offset = parts[0].parse::<i32>().unwrap_or(0);
-                let boot_id = parts[1].to_string();
-
-                boots.push(BootInfo {
-                    boot_id,
-                    boot_offset: offset,
-                    first_entry: None,
-                    last_entry: None,
-                });
-            }
-        }
-
-        Ok(boots)
+        Ok(parse_list_boots(&stdout))
     }
 
     /// Get statistics by streaming journal entries to minimize memory usage.
@@ -301,7 +281,7 @@ impl JournalReader {
     /// line-by-line using streaming I/O.
     pub fn get_statistics(request: &StatisticsRequest) -> Result<JournalStatistics, JournalError> {
         let filter = &request.filter;
-        let granularity_ms = request.granularity_ms;
+        let granularity_ms = validate_granularity(request.granularity_ms)?;
 
         let mut cmd = Command::new("journalctl");
         cmd.arg("-o").arg("json");
@@ -493,7 +473,7 @@ impl JournalReader {
             .into_iter()
             .map(|(service, count)| ServiceCount { service, count })
             .collect();
-        top_services.sort_by(|a, b| b.count.cmp(&a.count));
+        top_services.sort_by_key(|service| std::cmp::Reverse(service.count));
         top_services.truncate(20); // Keep top 20
 
         let error_rate = if total_count > 0 {

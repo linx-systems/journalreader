@@ -2,18 +2,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Authentication method for SSH connections
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMethod {
     Password,
     Key,
+    #[default]
     Agent,
-}
-
-impl Default for AuthMethod {
-    fn default() -> Self {
-        AuthMethod::Agent
-    }
 }
 
 /// Remote host configuration for SSH connections
@@ -119,19 +114,14 @@ pub struct RemoteHostInput {
 }
 
 /// Connection status for a remote host
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionStatus {
+    #[default]
     Disconnected,
     Connecting,
     Connected,
     Error,
-}
-
-impl Default for ConnectionStatus {
-    fn default() -> Self {
-        ConnectionStatus::Disconnected
-    }
 }
 
 /// Connection state information

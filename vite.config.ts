@@ -51,7 +51,6 @@ export default defineConfig(async () => ({
       "clsx",
       "lucide-react",
       "@tauri-apps/api",
-      "@tauri-apps/plugin-shell",
     ],
     // Exclude native bindings that shouldn't be bundled
     exclude: [],

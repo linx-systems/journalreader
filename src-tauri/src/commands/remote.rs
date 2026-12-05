@@ -292,17 +292,9 @@ pub async fn fetch_host_key(
     // Connect temporarily to get the host key (without storing)
     tokio::task::spawn_blocking(move || {
         use ssh2::Session;
-        use std::net::TcpStream;
         use std::time::Duration;
 
-        let addr = format!("{}:{}", host.hostname, host.port);
-        let tcp = TcpStream::connect_timeout(
-            &addr.parse().map_err(|e| {
-                JournalError::SshConnectionError(format!("Invalid address: {}", e))
-            })?,
-            Duration::from_secs(10),
-        )
-        .map_err(|e| JournalError::SshConnectionError(format!("Failed to connect: {}", e)))?;
+        let tcp = crate::journal::ssh::connect_tcp(&host.hostname, host.port, Duration::from_secs(10))?;
 
         let mut session = Session::new()
             .map_err(|e| JournalError::SshConnectionError(format!("Failed to create session: {}", e)))?;
