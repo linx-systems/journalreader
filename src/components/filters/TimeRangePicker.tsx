@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useFilterStore } from '../../stores/filterStore';
 import { TIME_PRESETS } from '../../lib/types';
 import { Clock, Calendar, ChevronDown, ChevronUp } from 'lucide-react';
@@ -10,6 +10,8 @@ export function TimeRangePicker() {
   const [showCustom, setShowCustom] = useState(false);
   const [customSince, setCustomSince] = useState('');
   const [customUntil, setCustomUntil] = useState('');
+  const [customError, setCustomError] = useState<string | null>(null);
+  const customInputId = useId();
 
   const handlePresetClick = (preset: typeof TIME_PRESETS[number]) => {
     setFilter({
@@ -33,26 +35,31 @@ export function TimeRangePicker() {
   };
 
   const handleCustomApply = () => {
-    const updates: { since?: string; until?: string; bootOffset?: undefined; bootId?: undefined } = {
+    if (!customSince && !customUntil) return;
+
+    if (customSince && customUntil) {
+      const sinceTime = new Date(customSince).getTime();
+      const untilTime = new Date(customUntil).getTime();
+      if (!Number.isNaN(sinceTime) && !Number.isNaN(untilTime) && sinceTime > untilTime) {
+        setCustomError('"From" must be before or equal to "To"');
+        return;
+      }
+    }
+
+    setCustomError(null);
+    // Set every time key explicitly so an empty field clears a previous value
+    setFilter({
+      since: customSince || undefined,
+      until: customUntil || undefined,
       bootOffset: undefined,
-      bootId: undefined
-    };
-
-    if (customSince) {
-      updates.since = customSince;
-    }
-    if (customUntil) {
-      updates.until = customUntil;
-    }
-
-    if (customSince || customUntil) {
-      setFilter(updates);
-    }
+      bootId: undefined,
+    });
   };
 
   const handleCustomClear = () => {
     setCustomSince('');
     setCustomUntil('');
+    setCustomError(null);
     setFilter({
       since: '15 minutes ago',
       until: undefined,
@@ -146,25 +153,38 @@ export function TimeRangePicker() {
       {showCustom && (
         <div className="space-y-2 p-2 bg-theme-secondary rounded-lg">
           <div>
-            <label className="block text-xs text-theme-secondary mb-1">From</label>
+            <label htmlFor={`${customInputId}-since`} className="block text-xs text-theme-secondary mb-1">From</label>
             <input
+              id={`${customInputId}-since`}
               type="datetime-local"
               value={customSince}
-              onChange={(e) => setCustomSince(e.target.value)}
+              onChange={(e) => {
+                setCustomSince(e.target.value);
+                setCustomError(null);
+              }}
               className="w-full px-2 py-1 text-xs border border-theme rounded
                          bg-theme text-theme"
             />
           </div>
           <div>
-            <label className="block text-xs text-theme-secondary mb-1">To</label>
+            <label htmlFor={`${customInputId}-until`} className="block text-xs text-theme-secondary mb-1">To</label>
             <input
+              id={`${customInputId}-until`}
               type="datetime-local"
               value={customUntil}
-              onChange={(e) => setCustomUntil(e.target.value)}
+              onChange={(e) => {
+                setCustomUntil(e.target.value);
+                setCustomError(null);
+              }}
               className="w-full px-2 py-1 text-xs border border-theme rounded
                          bg-theme text-theme"
             />
           </div>
+          {customError && (
+            <p className="text-xs text-red-500" role="alert">
+              {customError}
+            </p>
+          )}
           <div className="flex gap-1">
             <button
               onClick={handleCustomApply}

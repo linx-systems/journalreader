@@ -7,7 +7,9 @@ import {
   Tooltip,
   ResponsiveContainer,
   Legend,
+  CartesianGrid,
 } from 'recharts';
+import { useChartColors } from '../../lib/chartTheme';
 import { format } from 'date-fns';
 import type { TimeseriesPoint } from '../../lib/types';
 
@@ -17,6 +19,7 @@ interface TimelineHistogramProps {
 }
 
 export function TimelineHistogram({ data, onBarClick }: TimelineHistogramProps) {
+  const colors = useChartColors();
   // Memoize data transformation to avoid recalculation when other state changes
   const chartData = useMemo(
     () =>
@@ -34,27 +37,26 @@ export function TimelineHistogram({ data, onBarClick }: TimelineHistogramProps) 
       <div className="flex-1 min-h-0">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
+            <CartesianGrid vertical={false} stroke={colors.border} strokeOpacity={0.6} />
             <XAxis
               dataKey="time"
-              tick={{ fontSize: 10 }}
+              tick={colors.axisTick}
               interval="preserveStartEnd"
-              className="text-theme-secondary"
             />
-            <YAxis tick={{ fontSize: 10 }} className="text-theme-secondary" />
+            <YAxis tick={colors.axisTick} axisLine={false} tickLine={false} width={40} />
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '8px',
-              }}
-              labelStyle={{ color: 'var(--color-text)' }}
+              contentStyle={colors.tooltip.contentStyle}
+              labelStyle={colors.tooltip.labelStyle}
+              itemStyle={colors.tooltip.itemStyle}
+              cursor={{ fill: colors.border, opacity: 0.35 }}
             />
-            <Legend wrapperStyle={{ fontSize: '12px' }} />
+            <Legend wrapperStyle={{ fontSize: '12px', color: colors.muted }} iconType="square" iconSize={10} />
             <Bar
               dataKey="normal"
               name="Normal"
               stackId="a"
-              fill="#3b82f6"
+              fill={colors.priority[6]}
+              fillOpacity={0.55}
               onClick={(data) => onBarClick?.(data as unknown as TimeseriesPoint)}
               cursor="pointer"
             />
@@ -62,7 +64,7 @@ export function TimelineHistogram({ data, onBarClick }: TimelineHistogramProps) 
               dataKey="warningCount"
               name="Warning"
               stackId="a"
-              fill="#eab308"
+              fill={colors.priority[4]}
               onClick={(data) => onBarClick?.(data as unknown as TimeseriesPoint)}
               cursor="pointer"
             />
@@ -70,7 +72,7 @@ export function TimelineHistogram({ data, onBarClick }: TimelineHistogramProps) 
               dataKey="errorCount"
               name="Error"
               stackId="a"
-              fill="#ef4444"
+              fill={colors.priority[3]}
               onClick={(data) => onBarClick?.(data as unknown as TimeseriesPoint)}
               cursor="pointer"
             />

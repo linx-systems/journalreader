@@ -2,6 +2,47 @@ import { create } from 'zustand';
 import type { JournalFilter, JournalEntry } from '../lib/types';
 import { DEFAULT_FILTER } from '../lib/types';
 
+/**
+ * Every JournalFilter key. Typed as a record so adding a key to JournalFilter
+ * without listing it here is a compile error.
+ */
+const FILTER_KEY_MAP: Record<keyof JournalFilter, true> = {
+  units: true,
+  excludedUnits: true,
+  priorities: true,
+  since: true,
+  until: true,
+  grepPattern: true,
+  caseSensitive: true,
+  bootId: true,
+  bootOffset: true,
+  identifier: true,
+  limit: true,
+  reverse: true,
+  afterCursor: true,
+};
+
+export const FILTER_KEYS = Object.keys(FILTER_KEY_MAP) as (keyof JournalFilter)[];
+
+/**
+ * Build a complete filter from a partial preset (quick filter, bookmark).
+ * Every key is set explicitly: keys present in the preset win, all other keys
+ * fall back to `base` (DEFAULT_FILTER by default), including optional keys
+ * that are undefined there. This prevents values from the current filter
+ * leaking into the result, e.g. when JSON persistence dropped undefined keys.
+ */
+export function buildFilterFromPreset(
+  preset: Partial<JournalFilter>,
+  base: JournalFilter = DEFAULT_FILTER,
+): JournalFilter {
+  const result: Record<string, unknown> = {};
+  for (const key of FILTER_KEYS) {
+    const value = Object.prototype.hasOwnProperty.call(preset, key) ? preset[key] : base[key];
+    result[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return result as unknown as JournalFilter;
+}
+
 interface FilterState {
   filter: JournalFilter;
   entries: JournalEntry[];
@@ -16,6 +57,8 @@ interface FilterState {
 
   // Actions
   setFilter: (filter: Partial<JournalFilter>) => void;
+  /** Replace the whole filter with a preset; unspecified keys reset to `base` */
+  applyFilterPreset: (preset: Partial<JournalFilter>, base?: JournalFilter) => void;
   resetFilter: () => void;
   setEntries: (entries: JournalEntry[]) => void;
   appendEntries: (entries: JournalEntry[]) => void;
@@ -28,7 +71,7 @@ interface FilterState {
   setFollowPaused: (paused: boolean) => void;
 }
 
-export const useFilterStore = create<FilterState>((set) => ({
+export const useFilterStore = create<FilterState>((set, get) => ({
   filter: { ...DEFAULT_FILTER, since: '15 minutes ago' },
   entries: [],
   resultGeneration: 0,
@@ -65,6 +108,9 @@ export const useFilterStore = create<FilterState>((set) => ({
         hasMore: state.isFollowing ? state.hasMore : false,
       };
     }),
+
+  applyFilterPreset: (preset, base) =>
+    get().setFilter(buildFilterFromPreset(preset, base)),
 
   resetFilter: () =>
     set({

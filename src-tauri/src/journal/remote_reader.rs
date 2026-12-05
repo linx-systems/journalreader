@@ -1,6 +1,9 @@
 use crate::error::JournalError;
 use crate::journal::pagination::{scan_page, RawPage};
-use crate::journal::parser::{get_priority, get_timestamp, matches_post_filters, parse_entry};
+use crate::journal::parser::{
+    get_priority, get_timestamp, matches_post_filters, parse_entry, parse_list_boots,
+    validate_granularity,
+};
 use crate::journal::shell_escape::escape_arg;
 use crate::journal::ssh::ConnectionManager;
 use crate::journal::types::{
@@ -241,34 +244,7 @@ impl RemoteJournalReader {
     pub fn list_boots(conn: &ConnectionManager) -> Result<Vec<BootInfo>, JournalError> {
         let output = conn.run_command("journalctl --list-boots --no-pager")?;
 
-        let mut boots = Vec::new();
-        for line in output.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                // Skip header row (starts with "IDX" or first column is non-numeric)
-                let offset = match parts[0].parse::<i32>() {
-                    Ok(o) => o,
-                    Err(_) => continue, // Skip header or invalid lines
-                };
-                let boot_id = parts[1].to_string();
-
-                // Validate boot_id looks like a UUID (32 hex chars)
-                if boot_id.len() == 32 && boot_id.chars().all(|c| c.is_ascii_hexdigit()) {
-                    boots.push(BootInfo {
-                        boot_id,
-                        boot_offset: offset,
-                        first_entry: None,
-                        last_entry: None,
-                    });
-                }
-            }
-        }
-
-        Ok(boots)
+        Ok(parse_list_boots(&output))
     }
 
     /// Get statistics from a remote host
@@ -277,7 +253,7 @@ impl RemoteJournalReader {
         request: &StatisticsRequest,
     ) -> Result<JournalStatistics, JournalError> {
         let filter = &request.filter;
-        let granularity_ms = request.granularity_ms;
+        let granularity_ms = validate_granularity(request.granularity_ms)?;
 
         // Validate regex if present
         if let Some(pattern) = &filter.grep_pattern {
@@ -380,7 +356,7 @@ impl RemoteJournalReader {
             .into_iter()
             .map(|(service, count)| ServiceCount { service, count })
             .collect();
-        top_services.sort_by(|a, b| b.count.cmp(&a.count));
+        top_services.sort_by_key(|service| std::cmp::Reverse(service.count));
         top_services.truncate(20);
 
         let error_rate = if total_count > 0 {

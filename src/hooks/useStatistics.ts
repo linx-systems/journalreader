@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useFilterStore } from '../stores/filterStore';
 import { useStatisticsStore } from '../stores/statisticsStore';
-import { useConnectionStore } from '../stores/connectionStore';
 import { getStatistics, getRemoteStatistics } from '../lib/tauri';
 import { computeGranularityMs } from '../lib/statistics';
+import { useActiveJournalSource } from './useUnits';
+
+export const REMOTE_NOT_CONNECTED_MESSAGE =
+  'This host is not connected. Connect to it to view statistics.';
 
 export function useStatistics() {
   const { filter } = useFilterStore();
@@ -18,13 +21,23 @@ export function useStatistics() {
     setError,
   } = useStatisticsStore();
 
-  const { connectedHostId, connectionStatus } = useConnectionStore();
-  const isRemote = connectionStatus === 'connected' && connectedHostId !== null;
-  const isRemoteRef = useRef(isRemote);
-  isRemoteRef.current = isRemote;
+  const source = useActiveJournalSource();
+  // Only the newest request may update the store
+  const requestIdRef = useRef(0);
 
   const fetchStatistics = useCallback(async () => {
     if (viewMode !== 'statistics') return;
+
+    const requestId = ++requestIdRef.current;
+    const isCurrent = () => requestId === requestIdRef.current;
+
+    // A remote tab that is not connected must not show local statistics
+    if (source === 'unavailable') {
+      setStatistics(null);
+      setError(REMOTE_NOT_CONNECTED_MESSAGE);
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -50,20 +63,23 @@ export function useStatistics() {
         granularityMs,
       };
 
-      const result = isRemoteRef.current
+      const result = source === 'remote'
         ? await getRemoteStatistics(request)
         : await getStatistics(request);
 
+      if (!isCurrent()) return;
       setStatistics(result);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [
     filter,
     viewMode,
     granularity,
+    source,
     setStatistics,
     setLoading,
     setError,
@@ -73,7 +89,13 @@ export function useStatistics() {
     if (viewMode === 'statistics') {
       fetchStatistics();
     }
-  }, [viewMode, filter, granularity, isRemote, fetchStatistics]);
+    return () => {
+      // Invalidate in-flight requests made with the previous parameters; a
+      // following fetch sets loading again
+      requestIdRef.current += 1;
+      setLoading(false);
+    };
+  }, [viewMode, fetchStatistics, setLoading]);
 
   return {
     statistics,

@@ -36,10 +36,11 @@ pub struct RetentionResult {
 }
 
 /// Sync status for a host
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncStatus {
     /// Never synced
+    #[default]
     Never,
     /// Currently syncing
     InProgress,
@@ -47,12 +48,6 @@ pub enum SyncStatus {
     Completed,
     /// Sync failed with error
     Failed,
-}
-
-impl Default for SyncStatus {
-    fn default() -> Self {
-        SyncStatus::Never
-    }
 }
 
 impl From<&str> for SyncStatus {

@@ -1,4 +1,4 @@
-import type { TimeGranularity } from './types';
+import type { JournalFilter, TimeGranularity } from './types';
 import {
   MINUTE_MS,
   HOUR_MS,
@@ -38,8 +38,18 @@ export function computeGranularityMs(
   return GRANULARITY_BUCKET_SIZES.ONE_WEEK;
 }
 
-function parseRelativeTime(timeStr: string): number {
+export function parseRelativeTime(timeStr: string): number {
   const now = Date.now();
+  const keyword = timeStr.trim().toLowerCase();
+
+  // journalctl keywords: "now", "today" (local midnight), "yesterday"
+  if (keyword === 'now') return now;
+  if (keyword === 'today' || keyword === 'yesterday') {
+    const midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    if (keyword === 'yesterday') midnight.setDate(midnight.getDate() - 1);
+    return midnight.getTime();
+  }
 
   // Handle relative time strings like "15 minutes ago", "1 hour ago"
   const match = timeStr.match(/(\d+)\s+(minute|hour|day|week)s?\s+ago/i);
@@ -77,4 +87,16 @@ export function getGranularityLabel(granularity: TimeGranularity): string {
     '1week': '1 week',
   };
   return labels[granularity];
+}
+
+/**
+ * Filter to apply when a top-service bar is clicked. Names containing a dot
+ * are systemd units (e.g. "sshd.service"); anything else (e.g. "kernel") is a
+ * syslog identifier and must be filtered by identifier, not by unit.
+ */
+export function getServiceFilter(service: string): Partial<JournalFilter> {
+  if (service.includes('.')) {
+    return { units: [service], excludedUnits: [], identifier: undefined };
+  }
+  return { identifier: service, units: [], excludedUnits: [] };
 }

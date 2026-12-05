@@ -39,6 +39,10 @@ interface SplitPanelStore {
   /** Refresh trigger - increment to signal panels should refresh */
   refreshTrigger: number;
 
+  /** Panel that last received user interaction (owns keyboard navigation) */
+  activePanel: 'left' | 'right';
+  setActivePanel: (panel: 'left' | 'right') => void;
+
   // Left panel actions
   setLeftEntries: (entries: JournalEntry[]) => void;
   appendLeftEntries: (entries: JournalEntry[]) => void;
@@ -88,6 +92,11 @@ export const useSplitPanelStore = create<SplitPanelStore>((set) => ({
   leftPanel: { ...defaultPanelState },
   rightPanel: { ...defaultPanelState },
   refreshTrigger: 0,
+  activePanel: 'left',
+
+  setActivePanel: (activePanel) => set((state) => (
+    state.activePanel === activePanel ? state : { activePanel }
+  )),
 
   // Left panel actions
   setLeftEntries: (entries) => set((state) => ({

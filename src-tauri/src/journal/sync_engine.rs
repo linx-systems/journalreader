@@ -352,7 +352,7 @@ impl SyncEngine {
         }
         let boots_to_fetch: Vec<_> = boots
             .iter()
-            .filter(|boot| boot.boot_offset >= -(settings.sync_boots as i32 - 1))
+            .filter(|boot| boot_in_sync_window(boot.boot_offset, settings.sync_boots))
             .collect();
         let mut entries_synced = 0_i64;
         let mut sync_error = None;
@@ -476,6 +476,12 @@ impl SyncEngine {
             && (state.sync_status == SyncStatus::InProgress
                 || state.sync_status == SyncStatus::Failed))
     }
+}
+
+/// Whether a boot (by journalctl offset, 0 = current) falls within the last
+/// `sync_boots` boots. Computed in i64 so large settings can't overflow.
+fn boot_in_sync_window(boot_offset: i32, sync_boots: u32) -> bool {
+    i64::from(boot_offset) > -i64::from(sync_boots)
 }
 
 #[cfg(test)]
@@ -1106,5 +1112,17 @@ mod tests {
         let state = db.get_sync_state("host-1").unwrap();
         assert_eq!(state.last_cursor, Some("cur3".to_string()));
         assert_eq!(state.entries_synced, 3);
+    }
+
+    #[test]
+    fn boot_in_sync_window_handles_bounds_without_overflow() {
+        assert!(boot_in_sync_window(0, 1));
+        assert!(!boot_in_sync_window(-1, 1));
+        assert!(boot_in_sync_window(-4, 5));
+        assert!(!boot_in_sync_window(-5, 5));
+        assert!(!boot_in_sync_window(0, 0));
+        // Previously `-(sync_boots as i32 - 1)` overflowed/wrapped for huge values.
+        assert!(boot_in_sync_window(i32::MIN, u32::MAX));
+        assert!(boot_in_sync_window(-100, 2_147_483_649));
     }
 }

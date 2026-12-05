@@ -5,7 +5,7 @@ use crate::journal::known_hosts::{
 use crate::journal::types::{AuthMethod, RemoteHost, TestConnectionResult};
 use ssh2::Session;
 use std::io::Read;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -43,16 +43,8 @@ impl SshConnection {
         known_hosts: Option<&SharedKnownHostsStorage>,
         expected_key: Option<&HostKeyInfo>,
     ) -> Result<Self, JournalError> {
-        let addr = format!("{}:{}", host.hostname, host.port);
-
-        // Connect with timeout
-        let tcp = TcpStream::connect_timeout(
-            &addr.parse().map_err(|e| {
-                JournalError::SshConnectionError(format!("Invalid address: {}", e))
-            })?,
-            Duration::from_secs(10),
-        )
-        .map_err(|e| JournalError::SshConnectionError(format!("Failed to connect: {}", e)))?;
+        // Connect with timeout (resolves DNS names and IPv6 literals)
+        let tcp = connect_tcp(&host.hostname, host.port, Duration::from_secs(10))?;
 
         tcp.set_read_timeout(Some(Duration::from_secs(30)))
             .map_err(|e| JournalError::SshConnectionError(format!("Failed to set timeout: {}", e)))?;
@@ -169,16 +161,7 @@ impl SshConnection {
                     JournalError::SshAuthError("Key path required for key authentication".to_string())
                 })?;
 
-                // Expand ~ to home directory
-                let expanded_path = if key_path.starts_with('~') {
-                    if let Some(home) = dirs::home_dir() {
-                        home.join(&key_path[2..])
-                    } else {
-                        PathBuf::from(key_path)
-                    }
-                } else {
-                    PathBuf::from(key_path)
-                };
+                let expanded_path = expand_key_path(key_path);
 
                 // Try with passphrase from password field if provided
                 session
@@ -403,6 +386,72 @@ impl ConnectionManager {
     }
 }
 
+/// Open a TCP connection to `hostname:port`, resolving DNS names and
+/// accepting IPv6 literals (with or without surrounding brackets).
+/// Every resolved address is tried in order until one connects.
+pub(crate) fn connect_tcp(
+    hostname: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<TcpStream, JournalError> {
+    let host = hostname
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if host.is_empty() {
+        return Err(JournalError::SshConnectionError(
+            "Invalid address: empty hostname".to_string(),
+        ));
+    }
+
+    let addrs: Vec<SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| {
+            JournalError::SshConnectionError(format!("Invalid address {}: {}", hostname, e))
+        })?
+        .collect();
+    if addrs.is_empty() {
+        return Err(JournalError::SshConnectionError(format!(
+            "Invalid address {}: no addresses resolved",
+            hostname
+        )));
+    }
+
+    let mut last_err = None;
+    for addr in &addrs {
+        match TcpStream::connect_timeout(addr, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(JournalError::SshConnectionError(format!(
+        "Failed to connect: {}",
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    )))
+}
+
+/// Expand a leading `~` / `~/` in a key path to the user's home directory.
+pub(crate) fn expand_key_path(key_path: &str) -> PathBuf {
+    if let Some(home) = dirs::home_dir() {
+        if key_path == "~" {
+            return home;
+        }
+        if let Some(rest) = key_path.strip_prefix("~/") {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(key_path)
+}
+
+/// Thread-safe wrapper for the connection manager
+pub type SharedConnectionManager = Arc<Mutex<ConnectionManager>>;
+
+pub fn new_shared_connection_manager(
+    known_hosts: SharedKnownHostsStorage,
+) -> SharedConnectionManager {
+    Arc::new(Mutex::new(ConnectionManager::new(known_hosts)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,13 +489,38 @@ mod tests {
         manager.disconnect();
         assert!(!manager.is_connected());
     }
-}
 
-/// Thread-safe wrapper for the connection manager
-pub type SharedConnectionManager = Arc<Mutex<ConnectionManager>>;
+    #[test]
+    fn test_connect_tcp_resolves_hostnames_and_ipv6() {
+        // Bind on localhost and connect via the DNS name "localhost" (which
+        // used to fail with "Invalid address" because only IP literals parsed).
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        connect_tcp("localhost", port, Duration::from_secs(2)).expect("hostname must resolve");
+        connect_tcp("127.0.0.1", port, Duration::from_secs(2)).expect("ipv4 literal");
 
-pub fn new_shared_connection_manager(
-    known_hosts: SharedKnownHostsStorage,
-) -> SharedConnectionManager {
-    Arc::new(Mutex::new(ConnectionManager::new(known_hosts)))
+        if let Ok(l6) = std::net::TcpListener::bind("[::1]:0") {
+            let p6 = l6.local_addr().unwrap().port();
+            connect_tcp("::1", p6, Duration::from_secs(2)).expect("bare ipv6 literal");
+            connect_tcp("[::1]", p6, Duration::from_secs(2)).expect("bracketed ipv6 literal");
+        }
+
+        assert!(connect_tcp("", port, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn test_expand_key_path_does_not_panic() {
+        // "~" alone and "~" followed by a multibyte char used to panic
+        // (byte slice `[2..]` out of range / not on a char boundary).
+        let _ = expand_key_path("~");
+        let _ = expand_key_path("~é");
+        let _ = expand_key_path("~user/key");
+        assert_eq!(expand_key_path("/abs/key"), PathBuf::from("/abs/key"));
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(expand_key_path("~"), home);
+            assert_eq!(expand_key_path("~/.ssh/id"), home.join(".ssh/id"));
+            // "~user" is not ours to expand; leave it untouched.
+            assert_eq!(expand_key_path("~user/key"), PathBuf::from("~user/key"));
+        }
+    }
 }

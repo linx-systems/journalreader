@@ -138,4 +138,45 @@ describe("QuickFilters", () => {
     const button = screen.getByRole("button", { name: bootFilter.label });
     expect(button.className).toContain("bg-accent");
   });
+
+  it("This Boot clears the time window and every other filter key", async () => {
+    const user = userEvent.setup();
+    useFilterStore.getState().setFilter({
+      since: "1 hour ago",
+      until: "now",
+      priorities: [3],
+      grepPattern: "stale",
+      bootId: "other-boot",
+      identifier: "kernel",
+      units: ["old.service"],
+    });
+    render(<QuickFilters />);
+
+    await user.click(screen.getByRole("button", { name: "This Boot" }));
+
+    const { filter } = useFilterStore.getState();
+    expect(filter.bootOffset).toBe(0);
+    expect(filter.since).toBeUndefined();
+    expect(filter.until).toBeUndefined();
+    expect(filter.priorities).toBeUndefined();
+    expect(filter.grepPattern).toBeUndefined();
+    expect(filter.bootId).toBeUndefined();
+    expect(filter.identifier).toBeUndefined();
+    expect(filter.units).toEqual([]);
+  });
+
+  it("Errors keeps the default time window but clears other keys", async () => {
+    const user = userEvent.setup();
+    useFilterStore.getState().setFilter({ until: "now", bootOffset: -1, grepPattern: "x" });
+    render(<QuickFilters />);
+
+    await user.click(screen.getByRole("button", { name: "Errors" }));
+
+    const { filter } = useFilterStore.getState();
+    expect(filter.priorities).toEqual([0, 1, 2, 3]);
+    expect(filter.since).toBe("15 minutes ago");
+    expect(filter.until).toBeUndefined();
+    expect(filter.bootOffset).toBeUndefined();
+    expect(filter.grepPattern).toBeUndefined();
+  });
 });

@@ -3,7 +3,7 @@ import { Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 import { useStatistics } from '../../hooks/useStatistics';
 import { useFilterStore } from '../../stores/filterStore';
 import { useStatisticsStore } from '../../stores/statisticsStore';
-import { computeGranularityMs } from '../../lib/statistics';
+import { computeGranularityMs, getServiceFilter } from '../../lib/statistics';
 import { TimelineHistogram } from './TimelineHistogram';
 import { PriorityDistribution } from './PriorityDistribution';
 import { TopServices } from './TopServices';
@@ -38,7 +38,7 @@ export function StatisticsView() {
   };
 
   const handleServiceClick = (service: string) => {
-    setFilter({ units: [service], excludedUnits: [] });
+    setFilter(getServiceFilter(service));
     setViewMode('logs');
   };
 
@@ -107,8 +107,8 @@ export function StatisticsView() {
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-theme">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 border-b border-theme">
+        <div className="flex items-center gap-4 whitespace-nowrap tabular-nums">
           {isLoading && (
             <div className="flex items-center gap-2 text-sm text-theme-secondary">
               <Loader2 className="h-4 w-4 animate-spin text-accent" />
@@ -126,7 +126,7 @@ export function StatisticsView() {
             <span className="font-medium text-theme">{statistics.errorRate.toFixed(1)}%</span>
           </span>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <GranularitySelector />
           <StatisticsExport
             statistics={statistics}

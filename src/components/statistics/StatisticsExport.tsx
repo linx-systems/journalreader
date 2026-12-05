@@ -2,6 +2,7 @@ import { Download, Image } from 'lucide-react';
 import type { JournalStatistics } from '../../lib/types';
 import { logError } from '../../lib/errorLogger';
 import { serializeCsvDocument, type CsvCell } from '../../lib/csv';
+import { fileNameFromPath, saveBinaryFile, saveTextFile } from '../../lib/fileExport';
 
 export interface ExportResult {
   type: 'success' | 'error';
@@ -14,12 +15,28 @@ interface StatisticsExportProps {
   onExportComplete?: (result: ExportResult) => void;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('Could not encode chart image'));
+        return;
+      }
+      blob.arrayBuffer().then((buffer) => resolve(new Uint8Array(buffer)), reject);
+    }, 'image/png');
+  });
+}
+
 export function StatisticsExport({
   statistics,
   chartsRef,
   onExportComplete,
 }: StatisticsExportProps) {
-  const exportCSV = () => {
+  const exportCSV = async () => {
     const rows: CsvCell[][] = [
       ['# Journal Statistics Export'],
       ['# Generated', new Date().toISOString()],
@@ -52,15 +69,18 @@ export function StatisticsExport({
     ];
 
     const filename = `journal-statistics-${new Date().toISOString().slice(0, 10)}.csv`;
-    const blob = new Blob([serializeCsvDocument(rows)], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-
-    onExportComplete?.({ type: 'success', message: `Saved "${filename}" to Downloads` });
+    try {
+      const filePath = await saveTextFile(
+        { defaultPath: filename, filterName: 'CSV Files', extension: 'csv' },
+        serializeCsvDocument(rows),
+      );
+      // User cancelled the save dialog
+      if (!filePath) return;
+      onExportComplete?.({ type: 'success', message: `Saved "${fileNameFromPath(filePath)}"` });
+    } catch (err) {
+      logError(err, { component: 'StatisticsExport', action: 'exportCSV' });
+      onExportComplete?.({ type: 'error', message: `Export failed: ${errorMessage(err)}` });
+    }
   };
 
   const exportImage = async () => {
@@ -71,49 +91,52 @@ export function StatisticsExport({
     const originalOverflow = scrollParent?.style.overflow;
     const originalHeight = scrollParent?.style.height;
 
+    const restoreLayout = () => {
+      if (scrollParent) {
+        scrollParent.style.overflow = originalOverflow || '';
+        scrollParent.style.height = originalHeight || '';
+      }
+    };
+
     try {
-      // Temporarily modify layout for full capture
-      if (scrollParent) {
-        scrollParent.style.overflow = 'visible';
-        scrollParent.style.height = 'auto';
+      let canvas: HTMLCanvasElement;
+      try {
+        // Temporarily modify layout for full capture
+        if (scrollParent) {
+          scrollParent.style.overflow = 'visible';
+          scrollParent.style.height = 'auto';
+        }
+
+        const html2canvas = (await import('html2canvas')).default;
+
+        // Get computed background color for the theme
+        const bgColor = getComputedStyle(document.documentElement)
+          .getPropertyValue('--color-bg-secondary')
+          .trim() || '#1f2937';
+
+        canvas = await html2canvas(target, {
+          backgroundColor: bgColor,
+          scale: 2,
+          useCORS: true,
+          logging: false,
+        });
+      } finally {
+        // Restore original layout
+        restoreLayout();
       }
 
-      const html2canvas = (await import('html2canvas')).default;
-
-      // Get computed background color for the theme
-      const bgColor = getComputedStyle(document.documentElement)
-        .getPropertyValue('--color-bg-secondary')
-        .trim() || '#1f2937';
-
-      const canvas = await html2canvas(target, {
-        backgroundColor: bgColor,
-        scale: 2,
-        useCORS: true,
-        logging: false,
-      });
-
-      // Restore original layout
-      if (scrollParent) {
-        scrollParent.style.overflow = originalOverflow || '';
-        scrollParent.style.height = originalHeight || '';
-      }
-
+      const data = await canvasToPngBytes(canvas);
       const filename = `journal-statistics-${new Date().toISOString().slice(0, 10)}.png`;
-      const url = canvas.toDataURL('image/png');
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-
-      onExportComplete?.({ type: 'success', message: `Saved "${filename}" to Downloads` });
+      const filePath = await saveBinaryFile(
+        { defaultPath: filename, filterName: 'PNG Images', extension: 'png' },
+        data,
+      );
+      // User cancelled the save dialog
+      if (!filePath) return;
+      onExportComplete?.({ type: 'success', message: `Saved "${fileNameFromPath(filePath)}"` });
     } catch (err) {
-      // Restore layout on error
-      if (scrollParent) {
-        scrollParent.style.overflow = originalOverflow || '';
-        scrollParent.style.height = originalHeight || '';
-      }
       logError(err, { component: 'StatisticsExport', action: 'exportImage' });
-      onExportComplete?.({ type: 'error', message: 'Export failed' });
+      onExportComplete?.({ type: 'error', message: `Export failed: ${errorMessage(err)}` });
     }
   };
 

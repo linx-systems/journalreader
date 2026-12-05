@@ -44,7 +44,7 @@ export const useThemeStore = create<ThemeState>()(
     (set, get) => ({
       currentThemeId: 'dark',
       customThemes: [],
-      followSystem: false,
+      followSystem: true,
 
       getCurrentTheme: () => {
         const state = get();

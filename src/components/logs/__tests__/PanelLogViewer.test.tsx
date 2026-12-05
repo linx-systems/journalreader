@@ -12,6 +12,7 @@ import type { JournalEntry } from '../../../lib/types';
 const virtualizerSyncPositions = vi.hoisted(() => ({
   positions: [] as number[],
 }));
+const scrollToIndexSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (index: number) => string | number }) => ({
@@ -23,7 +24,8 @@ vi.mock('@tanstack/react-virtual', () => ({
       size: 48,
     })),
     measureElement: () => undefined,
-    scrollToIndex: () => {
+    scrollToIndex: (...args: unknown[]) => {
+      scrollToIndexSpy(...args);
       const dispatchSyncScroll = (step: number) => {
         requestAnimationFrame(() => {
           const element = document.querySelector('[aria-label="Log entries"]') as HTMLElement | null;
@@ -47,6 +49,7 @@ vi.mock('../../../hooks/usePanelJournalLogs', () => ({
 }));
 
 vi.mock('../LogEntry', () => ({
+  LogColumnHeader: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   LogEntryRow: ({ entry, isExpanded, onToggleExpand }: {
     entry: JournalEntry;
     isExpanded: boolean;
@@ -263,7 +266,55 @@ describe('PanelLogViewer', () => {
     });
 
     expect(broadcastTimestamp).toHaveBeenCalledOnce();
+    expect(broadcastTimestamp).toHaveBeenCalledWith(expect.any(Number), 'panel:left');
     vi.useRealTimers();
+  });
+
+  describe('scroll sync source id', () => {
+    function mockRows() {
+      mockUsePanelJournalLogs.mockReturnValue({
+        entries: [row],
+        isLoading: false,
+        error: null,
+        hasMore: false,
+        loadMore: vi.fn(),
+        refresh: vi.fn(),
+        retry: vi.fn(),
+        canRetry: false,
+      });
+    }
+
+    beforeEach(() => {
+      scrollToIndexSpy.mockClear();
+    });
+
+    it('follows a scroll from the other panel even when both panels show the same host', () => {
+      mockRows();
+      useScrollSyncStore.setState({
+        syncEnabled: true,
+        anchorTimestamp: 1,
+        sourceTabId: 'panel:right',
+        syncVersion: 1,
+      });
+
+      render(<PanelLogViewer hostId="host-a" panelPosition="left" />);
+
+      expect(scrollToIndexSpy).toHaveBeenCalledOnce();
+    });
+
+    it('ignores its own broadcast', () => {
+      mockRows();
+      useScrollSyncStore.setState({
+        syncEnabled: true,
+        anchorTimestamp: 1,
+        sourceTabId: 'panel:left',
+        syncVersion: 1,
+      });
+
+      render(<PanelLogViewer hostId="host-a" panelPosition="left" />);
+
+      expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    });
   });
 
   it('does not echo multi-frame panel synchronization and accepts the first subsequent user scroll', () => {

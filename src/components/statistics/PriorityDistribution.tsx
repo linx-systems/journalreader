@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
+import { useChartColors } from '../../lib/chartTheme';
 import type { PriorityCount } from '../../lib/types';
-import { PRIORITY_HEX_COLORS } from '../../lib/types';
 
 interface PriorityDistributionProps {
   data: PriorityCount[];
@@ -9,6 +9,7 @@ interface PriorityDistributionProps {
 }
 
 export function PriorityDistribution({ data, onSliceClick }: PriorityDistributionProps) {
+  const colors = useChartColors();
   // Memoize data transformation to avoid recalculation when other state changes
   const chartData = useMemo(() => {
     // Filter out zero counts and convert to format compatible with recharts
@@ -33,32 +34,32 @@ export function PriorityDistribution({ data, onSliceClick }: PriorityDistributio
               nameKey="label"
               cx="50%"
               cy="50%"
-              outerRadius="70%"
+              innerRadius="48%"
+              outerRadius="78%"
+              paddingAngle={1}
               onClick={(entry) => onSliceClick?.(entry.payload.priority)}
               cursor="pointer"
-              label={({ payload, percent }) => {
-                const p = percent ?? 0;
-                return p > 0.05 ? `${payload.label} (${(p * 100).toFixed(0)}%)` : '';
-              }}
-              labelLine={false}
             >
               {chartData.map((entry) => (
                 <Cell
                   key={entry.priority}
-                  fill={PRIORITY_HEX_COLORS[entry.priority] || '#6b7280'}
+                  fill={colors.priority[entry.priority] ?? colors.muted}
+                  stroke={colors.background}
+                  strokeWidth={2}
                 />
               ))}
             </Pie>
             <Tooltip
-              contentStyle={{
-                backgroundColor: 'var(--color-bg)',
-                border: '1px solid var(--color-border)',
-                borderRadius: '8px',
-              }}
+              contentStyle={colors.tooltip.contentStyle}
+              labelStyle={colors.tooltip.labelStyle}
+              itemStyle={colors.tooltip.itemStyle}
+              cursor={{ fill: colors.border, opacity: 0.35 }}
               formatter={(value) => [Number(value).toLocaleString(), 'Count']}
             />
             <Legend
               wrapperStyle={{ fontSize: '12px' }}
+              iconType="square"
+              iconSize={10}
               formatter={(value) => <span className="text-theme">{value}</span>}
             />
           </PieChart>

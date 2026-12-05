@@ -43,4 +43,29 @@ describe('useGlobalShortcuts', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true, cancelable: true }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it('skips plain-key shortcuts on buttons but keeps Ctrl+F working in inputs', () => {
+    const onFocusSearch = vi.fn();
+    const onToggleSidebar = vi.fn();
+    function Harness() {
+      useGlobalShortcuts({ onFocusSearch, onToggleSidebar });
+      return (
+        <>
+          <button>Plain button</button>
+          <input aria-label="Search" />
+        </>
+      );
+    }
+    render(<Harness />);
+
+    const button = screen.getByRole('button', { name: 'Plain button' });
+    fireEvent.keyDown(button, { key: '/' });
+    fireEvent.keyDown(button, { key: '[' });
+    expect(onFocusSearch).not.toHaveBeenCalled();
+    expect(onToggleSidebar).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByLabelText('Search'), { key: 'f', ctrlKey: true });
+    expect(onFocusSearch).toHaveBeenCalledOnce();
+  });
 });
+

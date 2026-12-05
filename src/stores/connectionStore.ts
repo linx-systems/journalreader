@@ -10,6 +10,7 @@ import {
   disconnectFromHost as disconnectFromHostApi,
   getConnectionState,
 } from '../lib/tauri';
+import { useLayoutStore } from './layoutStore';
 
 // Special constant for local machine tab
 export const LOCAL_TAB_ID = 'local';
@@ -94,12 +95,22 @@ export const useConnectionStore = create<ConnectionStore>()(
 
       deleteHost: async (id: string) => {
         await deleteRemoteHostApi(id);
-        set((state) => ({
-          hosts: state.hosts.filter((h) => h.id !== id),
-          // Disconnect if deleting the connected host
-          connectedHostId: state.connectedHostId === id ? null : state.connectedHostId,
-          connectionStatus: state.connectedHostId === id ? 'disconnected' : state.connectionStatus,
-        }));
+        set((state) => {
+          const remainingTabs = state.openTabs.filter((tabId) => tabId !== id);
+          return {
+            hosts: state.hosts.filter((h) => h.id !== id),
+            // Disconnect if deleting the connected host
+            connectedHostId: state.connectedHostId === id ? null : state.connectedHostId,
+            connectionStatus: state.connectedHostId === id ? 'disconnected' : state.connectionStatus,
+            // Close the deleted host's tab; fall back to the local tab if it was active
+            openTabs: remainingTabs.length > 0 ? remainingTabs : [LOCAL_TAB_ID],
+            activeTabId: state.activeTabId === id ? LOCAL_TAB_ID : state.activeTabId,
+          };
+        });
+        // Split panels must not keep pointing at a host that no longer exists
+        const layout = useLayoutStore.getState();
+        if (layout.leftPanelHostId === id) layout.setLeftPanelHost(null);
+        if (layout.rightPanelHostId === id) layout.setRightPanelHost(null);
       },
 
       connect: async (hostId: string, password?: string) => {

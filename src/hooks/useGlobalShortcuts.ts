@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { isModalOpen } from '../components/ui/ModalDialog';
+import { isInteractiveTarget } from '../lib/keyboard';
 
 export interface GlobalShortcutsOptions {
   /** Callback for search focus (/ or Ctrl+F) */
@@ -65,11 +66,9 @@ export function useGlobalShortcuts({
 
     if (!enabled) return;
 
-    // Check if user is in an input field
-    const isInInput =
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement ||
-      e.target instanceof HTMLSelectElement;
+    // Plain-key shortcuts must not fire on interactive targets (inputs,
+    // buttons, links, menus, contenteditable)
+    const isInInput = isInteractiveTarget(e.target);
 
     // Handle Ctrl+key shortcuts (work even in inputs for some)
     if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {

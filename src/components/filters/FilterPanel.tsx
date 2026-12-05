@@ -1,4 +1,4 @@
-import { useState, useRef, forwardRef, useImperativeHandle } from 'react';
+import { useState, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
 import { SearchBar, type SearchBarRef } from './SearchBar';
 import { PriorityFilter } from './PriorityFilter';
 import { TimeRangePicker } from './TimeRangePicker';
@@ -10,6 +10,8 @@ import { useBookmarkStore } from '../../stores/bookmarkStore';
 import { BookmarkList, SaveFilterDialog } from '../bookmarks';
 import { RotateCcw, Star } from 'lucide-react';
 import { logError } from '../../lib/errorLogger';
+import { fileNameFromPath, saveTextFile } from '../../lib/fileExport';
+import { Toast } from '../statistics/Toast';
 
 export interface FilterPanelRef {
   focusSearch: () => void;
@@ -25,6 +27,7 @@ export const FilterPanel = forwardRef<FilterPanelRef>(function FilterPanel(_, re
   const { addBookmark, importBookmarks, exportBookmarks, setActiveBookmark } = useBookmarkStore();
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [exportResult, setExportResult] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleSaveBookmark = (name: string, description?: string) => {
     // Extract only the filter properties we want to save
@@ -32,19 +35,33 @@ export const FilterPanel = forwardRef<FilterPanelRef>(function FilterPanel(_, re
     addBookmark(name, filtersToSave, description);
   };
 
-  const handleExport = () => {
-    const bookmarks = exportBookmarks();
-    const json = JSON.stringify(bookmarks, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'journal-reader-bookmarks.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const handleExport = async () => {
+    const json = JSON.stringify(exportBookmarks(), null, 2);
+    try {
+      const filePath = await saveTextFile(
+        {
+          defaultPath: 'journal-reader-bookmarks.json',
+          filterName: 'JSON Files',
+          extension: 'json',
+        },
+        json,
+      );
+      // User cancelled the save dialog
+      if (!filePath) return;
+      setExportResult({
+        type: 'success',
+        message: `Saved "${fileNameFromPath(filePath)}"`,
+      });
+    } catch (err) {
+      logError(err, { component: 'FilterPanel', action: 'exportBookmarks' });
+      setExportResult({
+        type: 'error',
+        message: `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   };
+
+  const clearExportResult = useCallback(() => setExportResult(null), []);
 
   const handleImport = () => {
     fileInputRef.current?.click();
@@ -125,6 +142,14 @@ export const FilterPanel = forwardRef<FilterPanelRef>(function FilterPanel(_, re
         onClose={() => setShowSaveDialog(false)}
         onSave={handleSaveBookmark}
       />
+
+      {exportResult && (
+        <Toast
+          message={exportResult.message}
+          type={exportResult.type}
+          onClose={clearExportResult}
+        />
+      )}
     </div>
   );
 });

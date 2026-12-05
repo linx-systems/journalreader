@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnectionStore, LOCAL_TAB_ID } from "../connectionStore";
+import { useLayoutStore } from "../layoutStore";
 import type { RemoteHost, ConnectionState } from "../../lib/types";
 
 // Mock the tauri module
@@ -260,6 +261,48 @@ describe("connectionStore", () => {
       const state = useConnectionStore.getState();
       expect(state.connectedHostId).toBe("1");
       expect(state.connectionStatus).toBe("connected");
+    });
+
+    it("closes the deleted host's tab, activates local and clears split panels", async () => {
+      const host1 = createTestHost("1", "host1.example.com");
+      const host2 = createTestHost("2", "host2.example.com");
+
+      useConnectionStore.setState({
+        hosts: [host1, host2],
+        openTabs: [LOCAL_TAB_ID, "1", "2"],
+        activeTabId: "1",
+      });
+      useLayoutStore.setState({
+        layout: "split-vertical",
+        leftPanelHostId: "1",
+        rightPanelHostId: "2",
+      });
+      vi.mocked(deleteRemoteHost).mockResolvedValue(undefined);
+
+      await useConnectionStore.getState().deleteHost("1");
+
+      const state = useConnectionStore.getState();
+      expect(state.openTabs).toEqual([LOCAL_TAB_ID, "2"]);
+      expect(state.activeTabId).toBe(LOCAL_TAB_ID);
+      expect(useLayoutStore.getState().leftPanelHostId).toBeNull();
+      expect(useLayoutStore.getState().rightPanelHostId).toBe("2");
+    });
+
+    it("keeps the active tab when deleting an inactive host", async () => {
+      useConnectionStore.setState({
+        hosts: [createTestHost("1", "a"), createTestHost("2", "b")],
+        openTabs: [LOCAL_TAB_ID, "1", "2"],
+        activeTabId: "2",
+      });
+      useLayoutStore.setState({ leftPanelHostId: null, rightPanelHostId: "1" });
+      vi.mocked(deleteRemoteHost).mockResolvedValue(undefined);
+
+      await useConnectionStore.getState().deleteHost("1");
+
+      const state = useConnectionStore.getState();
+      expect(state.openTabs).toEqual([LOCAL_TAB_ID, "2"]);
+      expect(state.activeTabId).toBe("2");
+      expect(useLayoutStore.getState().rightPanelHostId).toBeNull();
     });
   });
 

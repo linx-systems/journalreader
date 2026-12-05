@@ -4,6 +4,7 @@ import { useConnectionStore, LOCAL_TAB_ID } from '../../stores/connectionStore';
 import { ConnectionManager } from '../remote/ConnectionManager';
 import clsx from 'clsx';
 import { isModalOpen } from '../ui/ModalDialog';
+import { isEditableTarget } from '../../lib/keyboard';
 
 interface TabBarProps {
   onConnect?: (hostId: string, password?: string) => Promise<void>;
@@ -81,11 +82,7 @@ export function TabBar({ onConnect }: TabBarProps) {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       // Don't trigger if user is typing in an input field
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
 

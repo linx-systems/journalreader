@@ -31,12 +31,17 @@ const FORMAT_CONFIG: Record<ExportFormat, FormatConfig> = {
   text: { extension: 'log', filterName: 'Log Files' },
 };
 
+/** Label for a priority; journald can report values outside 0-7. */
+export function getPriorityLabel(priority: number): string {
+  return PRIORITY_LABELS[priority] ?? `priority ${priority}`;
+}
+
 function formatTimestamp(realtimeTimestamp: number): string {
   return new Date(realtimeTimestamp / 1000).toISOString();
 }
 
 
-function generateExportData(
+export function generateExportData(
   entries: JournalEntry[],
   filter: JournalFilter,
   format: ExportFormat
@@ -63,7 +68,7 @@ function generateExportData(
         entries: entries.map((e) => ({
           timestamp: formatTimestamp(e.realtimeTimestamp),
           priority: e.priority,
-          priorityLabel: PRIORITY_LABELS[e.priority],
+          priorityLabel: getPriorityLabel(e.priority),
           unit: e.systemdUnit || e.syslogIdentifier || null,
           message: e.message,
           bootId: e.bootId,
@@ -86,7 +91,7 @@ function generateExportData(
         ...entries.map((entry): CsvCell[] => [
           formatTimestamp(entry.realtimeTimestamp),
           entry.priority,
-          PRIORITY_LABELS[entry.priority],
+          getPriorityLabel(entry.priority),
           entry.systemdUnit || entry.syslogIdentifier || '',
           entry.message,
           entry.bootId,
@@ -100,7 +105,7 @@ function generateExportData(
       const lines = entries.map((e) => {
         const ts = formatTimestamp(e.realtimeTimestamp);
         const unit = e.systemdUnit || e.syslogIdentifier || '-';
-        const level = PRIORITY_LABELS[e.priority].toUpperCase().padEnd(7);
+        const level = getPriorityLabel(e.priority).toUpperCase().padEnd(7);
         return `${ts} ${level} [${unit}] ${e.message}`;
       });
       const metaLines = [
@@ -175,13 +180,13 @@ export function LogExport({ entries, filter, onExportComplete }: LogExportProps)
       <button
         onClick={() => setIsOpen(!isOpen)}
         disabled={entries.length === 0}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium
-                   text-theme bg-theme border border-theme rounded-lg
+        className="flex items-center gap-1 h-6 px-2 text-xs font-medium
+                   text-theme bg-theme border border-theme rounded
                    hover:bg-theme-secondary transition-colors
                    disabled:opacity-50 disabled:cursor-not-allowed"
         title={entries.length === 0 ? 'No entries to export' : 'Export logs'}
       >
-        <Download className="h-4 w-4" />
+        <Download className="h-3.5 w-3.5" />
         Export
         <ChevronDown className="h-3 w-3" />
       </button>

@@ -81,6 +81,7 @@ describe('useOfflineSync', () => {
     it('returns correct hostId when connected', () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
 
@@ -103,6 +104,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ syncStates });
@@ -118,6 +120,7 @@ describe('useOfflineSync', () => {
     it('is false when connected and not in offline mode', () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ isOfflineMode: false });
@@ -130,6 +133,7 @@ describe('useOfflineSync', () => {
     it('is true when in explicit offline mode', () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ isOfflineMode: true });
@@ -145,6 +149,7 @@ describe('useOfflineSync', () => {
     it('is false when currentSync is null', () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ currentSync: null });
@@ -166,6 +171,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ currentSync });
@@ -188,6 +194,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ currentSync });
@@ -203,6 +210,7 @@ describe('useOfflineSync', () => {
     it('is null when never synced', () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
 
@@ -225,6 +233,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ syncStates });
@@ -278,6 +287,7 @@ describe('useOfflineSync', () => {
     it('updates sync progress when sync-progress event fires', async () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
 
@@ -307,6 +317,7 @@ describe('useOfflineSync', () => {
     it('clears sync progress when sync-completed event fires', async () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({
@@ -337,6 +348,7 @@ describe('useOfflineSync', () => {
     it('clears sync progress when sync-failed event fires', async () => {
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({
@@ -378,6 +390,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({
@@ -411,6 +424,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({
@@ -431,6 +445,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-123',
+        activeTabId: 'host-123',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({
@@ -489,6 +504,74 @@ describe('useOfflineSync', () => {
     });
   });
 
+  describe('ref-counted listener teardown', () => {
+    it('keeps shared listeners alive until the last instance unmounts', async () => {
+      const first = renderHook(() => useOfflineSync());
+      const second = renderHook(() => useOfflineSync());
+
+      await waitFor(() => {
+        expect(mockListenCallbacks.has('sync-failed')).toBe(true);
+      });
+      await act(async () => {});
+
+      first.unmount();
+      expect(mockUnlistenFns.get('sync-progress')).not.toHaveBeenCalled();
+
+      act(() => {
+        emitEvent('sync-progress', {
+          hostId: 'host-123',
+          status: 'fetching',
+          entriesSynced: 1,
+          totalEntries: 2,
+          batchSize: 1,
+          error: null,
+        });
+      });
+      expect(second.result.current.isSyncing).toBe(true);
+
+      second.unmount();
+      expect(mockUnlistenFns.get('sync-progress')).toHaveBeenCalled();
+      expect(mockUnlistenFns.get('sync-completed')).toHaveBeenCalled();
+      expect(mockUnlistenFns.get('sync-failed')).toHaveBeenCalled();
+    });
+
+    it('removes listeners that resolve after the last instance unmounted', async () => {
+      const { unmount } = renderHook(() => useOfflineSync());
+      unmount();
+
+      await waitFor(() => {
+        expect(mockUnlistenFns.get('sync-progress')).toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('active tab', () => {
+    it('tracks the active tab rather than the connected host', () => {
+      useConnectionStore.setState({
+        connectedHostId: 'host-a',
+        connectionStatus: 'connected',
+        openTabs: ['local', 'host-a', 'host-b'],
+        activeTabId: 'host-b',
+      });
+
+      const { result } = renderHook(() => useOfflineSync());
+
+      expect(result.current.hostId).toBe('host-b');
+    });
+
+    it('reports local on the local tab even while a remote host is connected', () => {
+      useConnectionStore.setState({
+        connectedHostId: 'host-a',
+        connectionStatus: 'connected',
+        activeTabId: 'local',
+      });
+
+      const { result } = renderHook(() => useOfflineSync());
+
+      expect(result.current.hostId).toBe('local');
+    });
+  });
+
   describe('host switching', () => {
     it('updates syncState when switching hosts', () => {
       const syncState1: SyncState = {
@@ -513,6 +596,7 @@ describe('useOfflineSync', () => {
 
       useConnectionStore.setState({
         connectedHostId: 'host-1',
+        activeTabId: 'host-1',
         connectionStatus: 'connected',
       });
       useOfflineStore.setState({ syncStates });
@@ -524,7 +608,7 @@ describe('useOfflineSync', () => {
 
       // Switch to host-2
       act(() => {
-        useConnectionStore.setState({ connectedHostId: 'host-2' });
+        useConnectionStore.setState({ connectedHostId: 'host-2', activeTabId: 'host-2' });
       });
       rerender();
 

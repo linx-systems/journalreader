@@ -1,6 +1,6 @@
 import { useEffect, useCallback } from 'react';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
-import { useConnectionStore } from '../stores/connectionStore';
+import { LOCAL_TAB_ID, useConnectionStore } from '../stores/connectionStore';
 import { useOfflineStore } from '../stores/offlineStore';
 import type {
   SyncProgressEvent,
@@ -8,60 +8,76 @@ import type {
   SyncFailedEvent,
 } from '../lib/offlineTypes';
 
-// Global state to track if listeners are set up (singleton pattern)
-let listenersSetUp = false;
-let globalUnlistenProgress: UnlistenFn | null = null;
-let globalUnlistenCompleted: UnlistenFn | null = null;
-let globalUnlistenFailed: UnlistenFn | null = null;
+// Shared, ref-counted Tauri event listeners. Every mounted hook instance holds
+// a reference; listeners are only removed when the last instance unmounts.
+let listenerRefCount = 0;
+// Bumped on every teardown so listeners that resolve after teardown are
+// removed immediately instead of leaking.
+let listenerGeneration = 0;
+let activeUnlisteners: UnlistenFn[] = [];
 
-async function setupListeners(
-  updateSyncProgress: (progress: SyncProgressEvent | null) => void,
-  loadSyncStates: () => Promise<void>,
-  loadStorageStats: () => Promise<void>
-) {
-  if (listenersSetUp) return;
-  listenersSetUp = true;
+function registerListener(promise: Promise<UnlistenFn>, generation: number) {
+  promise
+    .then((unlisten) => {
+      if (generation === listenerGeneration && listenerRefCount > 0) {
+        activeUnlisteners.push(unlisten);
+      } else {
+        unlisten();
+      }
+    })
+    .catch((error) => {
+      console.error('Failed to register offline sync listener:', error);
+    });
+}
 
-  globalUnlistenProgress = await listen<SyncProgressEvent>(
-    'sync-progress',
-    (event) => {
-      updateSyncProgress(event.payload);
-    }
+function acquireListeners() {
+  listenerRefCount += 1;
+  if (listenerRefCount > 1) return;
+
+  const generation = listenerGeneration;
+  // Handlers read the store at event time so they never depend on which
+  // hook instance registered them.
+  registerListener(
+    listen<SyncProgressEvent>('sync-progress', (event) => {
+      useOfflineStore.getState().updateSyncProgress(event.payload);
+    }),
+    generation
   );
 
-  globalUnlistenCompleted = await listen<SyncCompletedEvent>(
-    'sync-completed',
-    async () => {
-      updateSyncProgress(null);
+  registerListener(
+    listen<SyncCompletedEvent>('sync-completed', async () => {
+      const store = useOfflineStore.getState();
+      store.updateSyncProgress(null);
       // Reload sync states and storage stats after sync completes
-      await Promise.all([loadSyncStates(), loadStorageStats()]);
-    }
+      await Promise.all([store.loadSyncStates(), store.loadStorageStats()]);
+    }),
+    generation
   );
 
-  globalUnlistenFailed = await listen<SyncFailedEvent>(
-    'sync-failed',
-    async () => {
-      updateSyncProgress(null);
+  registerListener(
+    listen<SyncFailedEvent>('sync-failed', async () => {
+      const store = useOfflineStore.getState();
+      store.updateSyncProgress(null);
       // Reload sync states after sync fails
-      await loadSyncStates();
-    }
+      await store.loadSyncStates();
+    }),
+    generation
   );
 }
 
-function cleanupListeners() {
-  if (globalUnlistenProgress) {
-    globalUnlistenProgress();
-    globalUnlistenProgress = null;
+function teardownListeners() {
+  listenerGeneration += 1;
+  const unlisteners = activeUnlisteners;
+  activeUnlisteners = [];
+  unlisteners.forEach((unlisten) => unlisten());
+}
+
+function releaseListeners() {
+  if (listenerRefCount === 0) return;
+  listenerRefCount -= 1;
+  if (listenerRefCount === 0) {
+    teardownListeners();
   }
-  if (globalUnlistenCompleted) {
-    globalUnlistenCompleted();
-    globalUnlistenCompleted = null;
-  }
-  if (globalUnlistenFailed) {
-    globalUnlistenFailed();
-    globalUnlistenFailed = null;
-  }
-  listenersSetUp = false;
 }
 
 /**
@@ -70,29 +86,25 @@ function cleanupListeners() {
  * from the Tauri backend and provides sync state for the current host.
  */
 export function useOfflineSync() {
-  const { connectedHostId } = useConnectionStore();
+  const activeTabId = useConnectionStore((state) => state.activeTabId);
   const {
     isOfflineMode,
     syncStates,
     currentSync,
-    updateSyncProgress,
-    loadSyncStates,
-    loadStorageStats,
     triggerSync,
     cancelSync,
   } = useOfflineStore();
 
-  // Set up event listeners on mount
+  // Set up shared event listeners on mount; released on unmount
   useEffect(() => {
-    setupListeners(updateSyncProgress, loadSyncStates, loadStorageStats);
-
+    acquireListeners();
     return () => {
-      cleanupListeners();
+      releaseListeners();
     };
-  }, [updateSyncProgress, loadSyncStates, loadStorageStats]);
+  }, []);
 
-  // Get the effective host ID (connected host or 'local')
-  const effectiveHostId = connectedHostId ?? 'local';
+  // The host shown in the active tab ('local' or a remote host id)
+  const effectiveHostId = activeTabId;
 
   // Get sync state for the current host
   const syncState = syncStates.get(effectiveHostId);
@@ -109,7 +121,7 @@ export function useOfflineSync() {
 
   // Trigger sync for current host
   const startSync = useCallback(async () => {
-    if (effectiveHostId === 'local') {
+    if (effectiveHostId === LOCAL_TAB_ID) {
       throw new Error('Cannot sync local host');
     }
     return triggerSync(effectiveHostId);
@@ -144,5 +156,6 @@ export function useOfflineSync() {
  * Should only be called in test environments.
  */
 export function _resetListenersForTesting() {
-  cleanupListeners();
+  listenerRefCount = 0;
+  teardownListeners();
 }
